@@ -43,6 +43,10 @@ TOOL_ARGS = {
     "module.launch": ("module", "launch", [("module", "--module", "str"), ("open", "--open", "str"),
                                            ("force", "--force", "switch")]),
     "module.screenshot": ("module", "screenshot", [("title", "--title", "str"), ("out", "--out", "str")]),
+    "wl.write": ("wl", "write", [("csv", "--csv", "str"), ("out", "--out", "str"),
+                                 ("width", "--width", "float"), ("color", "--color", "int"),
+                                 ("ltype", "--ltype", "int"), ("xcoef", "--xcoef", "float"),
+                                 ("dry_run", "--dry-run", "switch")]),
     "color.scan": ("color", "scan", [("pcolor", "--pcolor", "str"), ("out", "--out", "str")]),
     "color.check": ("color", "check", []),
     "render.mpj": ("render", "mpj", [("mpj", "--mpj", "str"), ("out", "--out", "str"),
@@ -143,6 +147,15 @@ def build_parser():
     p_call.add_argument("--json-args", default=None, help="直接给 JSON 字符串")
     p_call.add_argument("--list", action="store_true", help="列出可用工具")
 
+    s_lnw = s_wl.add_parser("write", help="从 CSV 折线写 .WL")
+    s_lnw.add_argument("--csv", required=True, help="每行一条折线：x1,y1,x2,y2,...（毫米，y 向上）")
+    s_lnw.add_argument("--out", required=True)
+    s_lnw.add_argument("--width", type=float, default=0.15)
+    s_lnw.add_argument("--color", type=int, default=1)
+    s_lnw.add_argument("--ltype", type=int, default=1)
+    s_lnw.add_argument("--xcoef", type=float, default=1.0)
+    s_lnw.add_argument("--dry-run", action="store_true")
+
     p_col = sub.add_parser("color", help="颜色库解析（颜色号 -> RGB）")
     s_col = p_col.add_subparsers(dest="cmd", required=True)
     cs = s_col.add_parser("scan", help="解析 Pcolor.lib 并写入指纹缓存")
@@ -225,6 +238,11 @@ def run_tool(args):
         return export_mod.launch(args.module, args.open, args.force)
     if args.group == "module" and args.cmd == "screenshot":
         return export_mod.screenshot(args.title, args.out)
+    if args.group == "wl" and args.cmd == "write":
+        return write_mod.write_wl_csv(args.csv, args.out, width=args.width,
+                                      color=args.color, ltype=args.ltype,
+                                      xcoef=args.xcoef, dry_run=args.dry_run)
+
     if args.group == "color" and args.cmd in ("scan", "check", "path"):
         import json as _json
         res = colors_mod.resolve(args.pcolor if hasattr(args, "pcolor") else None,

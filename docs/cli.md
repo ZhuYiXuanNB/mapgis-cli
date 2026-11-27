@@ -269,3 +269,23 @@ mapgis render mpj --mpj x.mpj --out x.png --pcolor 甲方\Slib\Pcolor.lib
 - 交付 **.MPJ/.WT/.WL/.WP** 时不用担心——文件里只有颜色号，甲方 MAPGIS 用他自己的库解析，天然正确；
 - 交付 **图片** 时，要用"出图目标机器"的那份 Pcolor（~--pcolor~ 指过去），否则同一份工程两边出图颜色会不同；
 - 两套库都要出图时，两次渲染分别带 ~--pcolor~，结果里比对 ~sha256~ 就能确认用的是哪套。
+
+
+## CSV 折线 -> .WL（外部矢量化结果的入口）
+
+~~~powershell
+mapgis wl write --csv 线稿.csv --out 线稿.WL --width 0.25
+mapgis proj make --layers 线稿.WL --out 线稿.mpj
+mapgis render mpj --mpj 线稿.mpj --out 线稿.png --dpi 200
+~~~
+
+CSV 格式：**一行一条折线**，坐标是页面毫米、y 轴向上，成对出现：
+
+    0,0,10,0,20,10
+    5,5,15,25
+
+参数：~--width~（线宽 mm）、~--color~（颜色号）、~--ltype~（线型号）、~--xcoef~（线型比例）。
+
+实测用例（把一张插画转成线稿）：图像 -> Sobel 边缘 -> 折线追踪 + RDP 简化 -> CSV(399 条折线)
+-> ~mapgis wl write~ -> ~proj make~ -> ~render mpj~（离线）与 ~export jpeg~（MAPGIS 原生），
+两侧都能画出同一张线稿，证明写出的 ~.WL~ 是真能被 MAPGIS 打开的文件。

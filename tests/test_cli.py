@@ -140,6 +140,16 @@ def main():
               png.stat().st_size if png.exists() else 0)
         check("wl render 返回字节数", bool(data) and (data.get("bytes") or 0) > 500, data)
 
+    # CSV 折线 -> .WL -> 读回
+    csvp = out_dir / "lines.csv"
+    csvp.write_text("0,0,10,0,20,10\n5,5,15,25\n", encoding="utf-8")
+    wl_out = out_dir / "lines.WL"
+    data, p = jrun("wl", "write", "--csv", str(csvp), "--out", str(wl_out), "--width", "0.3")
+    check("wl write 成功", bool(data) and data.get("lines") == 2, data)
+    check("wl write 文件存在", wl_out.exists() and wl_out.stat().st_size > 600, wl_out.stat().st_size if wl_out.exists() else 0)
+    data, p = jrun("wl", "read", str(wl_out), "--json")
+    check("wl write 后能读回", bool(data) and data.get("lines") == 2, data)
+
     # 颜色库解析（含用户改过系统库的场景）
     pcol = ROOT / "work" / "slib" / "Slib" / "Pcolor.lib"
     if pcol.exists():
@@ -241,7 +251,7 @@ def main():
 
     # call：单入口调用
     data, p = jrun("call", "--list")
-    check("call --list 工具数 15", bool(data) and len(data.get("tools", [])) == 15,
+    check("call --list 工具数 16", bool(data) and len(data.get("tools", [])) == 16,
           data and len(data.get("tools", [])))
     if pcolor.exists():
         args_file = out_dir / "args.json"

@@ -97,3 +97,30 @@ def write_wp(path, rings_arg, colors=1, layers=2, patterns=0, spacing=15.0,
     return {"ok": True, "wp": str(out), "areas": n, "colors": col_list,
             "patterns": pat_list, "spacing": float(spacing),
             "ledgerId": rec["id"], "outputs": [{"path": o["path"], "bytes": o.get("bytes")} for o in outputs]}
+
+def write_wl_csv(csv_path, out, width=0.15, color=1, ltype=1, xcoef=1.0,
+                 template=None, dry_run=False):
+    """把 CSV 折线写成 .WL：每行一条折线，x1,y1,x2,y2,...（单位毫米，y 向上）。"""
+    import csv as _csv
+    mw = core.wl()
+    polylines = []
+    with open(csv_path, encoding="utf-8-sig", newline="") as fh:
+        for raw in _csv.reader(fh):
+            vals = [v.strip() for v in raw if v.strip()]
+            if len(vals) < 4:
+                continue
+            nums = [float(v) for v in vals]
+            pts = [(nums[i], nums[i + 1]) for i in range(0, len(nums) - 1, 2)]
+            if len(pts) >= 2:
+                polylines.append(pts)
+    if not polylines:
+        raise ValueError("CSV 里没有解析到折线（每行至少 x1,y1,x2,y2）")
+    if dry_run:
+        xs = [x for pl in polylines for x, _y in pl]
+        ys = [y for pl in polylines for _x, y in pl]
+        return {"ok": True, "dryRun": True, "lines": len(polylines),
+                "bbox": [min(xs), min(ys), max(xs), max(ys)]}
+    mw.write_wl(out, polylines, ltype=ltype, color=color, width=width,
+                xcoef=xcoef, template=template)
+    return {"ok": True, "out": str(out), "lines": len(polylines),
+            "width": width, "color": color, "ltype": ltype, "xcoef": xcoef}
