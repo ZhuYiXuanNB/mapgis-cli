@@ -1,0 +1,129 @@
+r"""GUI 动作：导出 JPEG、启动/打开模块、截图（PowerShell 脚本的薄封装）。
+
+约定：脚本都支持 -JsonOnly 或输出人类可读行，这里统一转成 dict 返回。
+"""
+import json
+import subprocess
+from pathlib import Path
+
+from . import core, ledger
+
+
+def _run_ps(script_name, args, timeout=900):
+    ps = core.repo_root() / "scripts" / script_name
+    if not ps.exists():
+        raise ValueError("缺少脚本：%s" % ps)
+    cmd = ["powershell", "-ExecutionPolicy", "Bypass", "-File", str(ps)] + [str(a) for a in args]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                       encoding="utf-8", errors="replace")
+    return p
+
+
+def ensure_dogserver(auto_start=True):
+    """确认加密狗服务 DogServer67 在跑；不在就按已知路径启动。
+
+    MAPGIS 6.7 连不上狗服务时会弹「请选择网络卡(狗)所在的计算机名或IP地址」，
+    之后导出全是 0 字节文件。这里先自愈，省得每次人工点。
+    """
+    root = core.repo_root()
+    script = """
+$p = Get-Process DogServer67 -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($p) { Write-Output ("RUNNING " + $p.Id); exit 0 }
+$cands = @()
+if ($env:MAPGIS_DOGSERVER) { $cands += $env:MAPGIS_DOGSERVER }
+$cands += "C:\\mapgis67\\DogServer67.exe"
+$cands += "C:\\mapgis67\\program\\DogServer67.exe"
+$pre = "%(pre)s"
+if (Test-Path $pre) {
+  $j = Get-Content $pre -Raw | ConvertFrom-Json
+  foreach ($e in $j.dogServer.exe) { if ($e -like "*.exe") { $cands += $e } }
+}
+$hit = $cands | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if (-not $hit) {
+  $hit = Get-ChildItem "D:\\programfiles", "C:\\mapgis67" -Filter "DogServer67.exe" -Recurse -Depth 3 -File -ErrorAction SilentlyContinue |
+         Select-Object -First 1 -ExpandProperty FullName
+}
+if (-not $hit) { Write-Output "NOT_FOUND"; exit 3 }
+if ("%(auto)s" -ne "1") { Write-Output ("FOUND " + $hit); exit 0 }
+Start-Process -FilePath $hit | Out-Null
+Start-Sleep -Seconds 2
+$p = Get-Process DogServer67 -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($p) { Write-Output ("STARTED " + $p.Id + " " + $hit) } else { Write-Output ("START_FAILED " + $hit); exit 4 }
+""" % {"pre": str(root / "work" / "preflight.json"), "auto": "1" if auto_start else "0"}
+    proc = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
+    out = (proc.stdout or "").strip()
+    first = out.splitlines()[-1] if out else ""
+    parts = first.split()
+    state = {"running": False, "pid": None, "exe": None, "started": False, "raw": first}
+    if parts and parts[0] == "RUNNING":
+        state["running"] = True
+        state["pid"] = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+    elif parts and parts[0] == "STARTED":
+        state.update(running=True, started=True,
+                     pid=int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None,
+                     exe=parts[2] if len(parts) > 2 else None)
+    elif parts and parts[0] == "FOUND":
+        state["exe"] = parts[1] if len(parts) > 1 else None
+    return state
+
+
+def export_jpeg(mpj, dpi=0, cmyk=False, timeout=900):
+    """走输出子系统导出 JPEG（默认 300dpi，即不传 -Dpi）。"""
+    dog = ensure_dogserver()
+    args = ["-Mpj", mpj, "-JsonOnly"]
+    if dpi:
+        args += ["-Dpi", dpi]
+    if cmyk:
+        args.append("-Cmyk")
+    p = _run_ps("export_jpeg.ps1", args, timeout=timeout)
+    text = (p.stdout or "").strip()
+    line = text.splitlines()[-1] if text else ""
+    try:
+        data = json.loads(line)
+    except Exception:
+        data = {"ok": False, "stdout": text[-2000:], "stderr": (p.stderr or "")[-2000:]}
+    data["exitCode"] = p.returncode
+    data["dogServer"] = dog
+    out_path = data.get("jpg")
+    args = {"mpj": str(mpj), "dpi": dpi, "cmyk": bool(cmyk)}
+    inputs = [ledger.describe_file(mpj)]
+    outputs = [ledger.describe_file(out_path)] if out_path else []
+    ledger.record("export.jpeg", "applied" if data.get("ok") else "failed",
+                  args, inputs, outputs,
+                  note="" if data.get("ok") else (data.get("stderr") or "")[-300:])
+    return data
+
+
+def launch(module, open_path=None, force=False):
+    args = ["-Module", module]
+    if open_path:
+        args += ["-Open", str(Path(open_path).resolve())]
+    if force:
+        args.append("-Force")
+    p = _run_ps("launch.ps1", args, timeout=300)
+    text = (p.stdout or "") + (p.stderr or "")
+    ok = "[ok]" in text
+    pid = None
+    for token in text.replace("=", " ").split():
+        if token.isdigit() and len(token) > 2:
+            pid = int(token)
+            break
+    title = ""
+    for line in text.splitlines():
+        if "标题" in line:
+            title = line.split(":", 1)[-1].strip()
+    return {"ok": ok, "pid": pid, "title": title, "exitCode": p.returncode}
+
+
+def screenshot(title_like, out):
+    p = _run_ps("screenshot.ps1", ["-TitleLike", title_like, "-Out", str(Path(out).resolve())],
+                timeout=120)
+    text = (p.stdout or "") + (p.stderr or "")
+    ok = "[ok]" in text
+    path = Path(out)
+    result = {"ok": ok, "path": str(path), "bytes": path.stat().st_size if path.exists() else 0}
+    ledger.record("module.screenshot", "applied" if ok else "failed",
+                  {"title": title_like, "out": str(path)}, [],
+                  [ledger.describe_file(path)])
+    return result

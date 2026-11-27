@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mapgis-automation"
+version = "0.1.0"
+description = "MAPGIS 6.7 automation: system libraries, vector files, offline rendering, project build and raster export"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = ["pillow>=9.0"]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.0"]
+
+[project.scripts]
+mapgis = "mapgis_auto.cli:main"
+mapgis-render = "mapgis_auto.render_cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+packages = ["mapgis_auto"]

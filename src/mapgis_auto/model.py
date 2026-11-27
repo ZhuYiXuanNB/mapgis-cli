@@ -1,0 +1,338 @@
+r"""把 .MPJ 工程展开成与平台无关的绘制模型（纯数据，不画图）。
+
+分成两层：
+    model.py   文件字节 -> Scene（区域/线/点 + 已解析好的颜色、图案形状、符号形状）
+    paint.py   Scene + dpi -> RGBA 图像（纯几何填充，不碰文件、不碰平台 API）
+
+这样移植到 Dart/Kotlin/WASM 时，只需要按这份数据模型重写 paint 层。
+"""
+import math
+import struct
+from pathlib import Path
+
+from . import colors as colors_mod
+from . import core
+
+MPJ_MAGIC = b"WMAP\x60D2:"
+HEADER_LEN = 1113
+REC_LEN = 400
+PAGE_OFF = 778
+
+
+# ---------------------------------------------------------------- 数据结构
+
+class Scene:
+    """页面 + 三类绘制项；坐标一律是页面毫米、y 轴向上。"""
+
+    def __init__(self, page):
+        self.page = page            # (x0, y0, x1, y1) mm
+        self.areas = []             # AreaItem
+        self.lines = []             # LineItem
+        self.points = []            # PointItem（子图点）
+        self.texts = []             # TextItem（注记点）
+        self.skipped = []           # 找不到的图层路径
+
+    def as_dict(self):
+        return {"page": list(self.page), "areas": len(self.areas),
+                "lines": len(self.lines), "points": len(self.points),
+                "texts": len(self.texts), "skipped": self.skipped}
+
+
+class AreaItem:
+    __slots__ = ("rings", "color", "pattern", "spacing_mm",
+                 "outline_color", "outline_width_mm")
+
+    def __init__(self, rings, color, pattern=None, spacing_mm=10.0,
+                 outline_color=(0, 0, 0), outline_width_mm=0.1):
+        self.rings = rings
+        self.color = color
+        self.pattern = pattern          # [ (kind, pts[0..1], rgb, width_mm), ... ] 或 None
+        self.spacing_mm = spacing_mm
+        self.outline_color = outline_color
+        self.outline_width_mm = outline_width_mm
+
+
+class LineItem:
+    __slots__ = ("pts", "color", "width_mm", "dash", "unit_mm")
+
+    def __init__(self, pts, color, width_mm=0.1, dash=None, unit_mm=1.0):
+        self.pts = pts
+        self.color = color
+        self.width_mm = width_mm
+        self.dash = dash                # [ (on, off) in 单位 ], None = 实线
+        self.unit_mm = unit_mm          # 1 个线型单位 = 多少毫米
+
+
+class TextItem:
+    __slots__ = ("x", "y", "text", "h_mm", "w_mm", "gap_mm", "angle", "color",
+                 "cnfont", "enfont", "style")
+
+    def __init__(self, x, y, text, h_mm, w_mm, gap_mm, angle, color, cnfont, enfont, style):
+        self.x = x
+        self.y = y
+        self.text = text
+        self.h_mm = h_mm
+        self.w_mm = w_mm
+        self.gap_mm = gap_mm
+        self.angle = angle
+        self.color = color
+        self.cnfont = cnfont
+        self.enfont = enfont
+        self.style = style
+
+
+class PointItem:
+    __slots__ = ("x", "y", "color", "size_mm", "shapes", "angle")
+
+    def __init__(self, x, y, color, size_mm, shapes, angle=0.0):
+        self.x = x
+        self.y = y
+        self.color = color
+        self.size_mm = size_mm
+        self.shapes = shapes
+        self.angle = angle            # [ (kind, pts(符号单位), width_mm), ... ]
+
+
+# ---------------------------------------------------------------- .MPJ
+
+def read_mpj(path):
+    b = Path(path).read_bytes()
+    if b[:8] != MPJ_MAGIC:
+        raise ValueError("不是 .MPJ：%s" % path)
+    n = struct.unpack_from("<H", b, 12)[0]
+    page = struct.unpack_from("<4d", b, PAGE_OFF)
+    layers = []
+    for k in range(n):
+        rec = b[HEADER_LEN + REC_LEN * k: HEADER_LEN + REC_LEN * (k + 1)]
+        end = rec.find(b"\x00", 2)
+        try:
+            p = rec[2:end].decode("gbk")
+        except Exception:
+            continue
+        layers.append(p)
+    return page, layers
+
+
+def resolve_layer(mpj_path, layer):
+    p = Path(layer.replace("\\", "/"))
+    if p.is_absolute():
+        return p
+    return Path(mpj_path).parent / p.name
+
+
+# ---------------------------------------------------------------- 颜色/线型
+
+def _rgb(sl, table, no, fallback=(0, 0, 0)):
+    c = table.get(int(no or 0))
+    if c is None:
+        return fallback
+    return sl.cmyk_to_rgb(c)
+
+
+def _dash(sl, info, ltype):
+    rec = ltype - 1
+    try:
+        if len(sl.linesty_units(info, rec)) == 0:
+            return None
+        els = sl.linesty_elements(info, rec, 0)
+    except Exception:
+        return None
+    on = []
+    for e in els:
+        fl = e["floats"]
+        if e["type"] in (0, 5) and len(fl) >= 4:
+            a, b = sorted((abs(fl[0]), abs(fl[2])))
+            if b - a > 1e-6:
+                on.append((a, b))
+        elif e["type"] == 3 and len(fl) >= 3:
+            r = abs(fl[2]) or 0.02
+            on.append((abs(fl[0]) - r, abs(fl[0]) + r))
+    if not on:
+        return None
+    on.sort()
+    cur, merged = 0.0, []
+    for a, b in on:
+        a, b = max(0.0, a), max(b, cur)
+        if a - cur > 1e-6:
+            merged.append((cur, a))
+        cur = max(cur, b)
+    if cur < 1.0:
+        merged.append((cur, 1.0))
+    seq, pos = [], 0.0
+    for a, b in merged:
+        if a - pos > 1e-6:
+            seq.append((0.0, a - pos))
+        seq.append((b - a, 0.0))
+        pos = b
+    if pos < 1.0:
+        seq.append((0.0, 1.0 - pos))
+    return seq or None
+
+
+def _pattern_shapes(sl, lib, no, table):
+    """图案记录 -> [(kind, pts[0..1], rgb, width_mm)]。"""
+    out = []
+    try:
+        _r, shapes = sl.fillgrph_shapes(lib, no)
+    except Exception:
+        return out
+    for t, pts, d in shapes:
+        if len(pts) < 2:
+            continue
+        brush = int(d.get("brush") or 0)
+        pen = int(d.get("pen") or 0)
+        width = sl.pen_width_mm(int(d.get("width") or 0))
+        if t < 2 and brush > 1:
+            out.append(("fill", pts, _rgb(sl, table, brush), width))
+        if t in (1, 2, 3, 5, 6):
+            out.append(("stroke", pts, _rgb(sl, table, pen if pen > 0 else 1), width))
+    return out
+
+
+def _symbol_shapes(sl, lib, no):
+    try:
+        rec = sl.subgraph_symbol_record(lib, no)
+        _s, shapes = sl.subgraph_shapes(rec)
+    except Exception:
+        return []
+    out = []
+    for t, pts, d in shapes:
+        if len(pts) < 2:
+            continue
+        out.append((t, pts, sl.pen_width_mm(int(d.get("width") or 0))))
+    return out
+
+
+def _area_rings(wp, area_id, tol=1e-6):
+    arcs = {a["id"]: a for a in wp["arcs"]}
+    pieces = []
+    for i, t in enumerate(wp["topo"]):
+        aid = i + 1
+        if aid not in arcs:
+            continue
+        xy = arcs[aid]["xy"]
+        if t.get("left") == area_id:
+            pieces.append(xy)
+        elif t.get("right") == area_id:
+            pieces.append(xy[::-1])
+    rings = []
+    while pieces:
+        cur = pieces.pop(0)
+        changed = True
+        while changed and len(cur) and pieces:
+            changed = False
+            for j, p in enumerate(pieces):
+                if math.hypot(*(cur[-1] - p[0])) < tol:
+                    cur = cur + p[1:]
+                    pieces.pop(j)
+                    changed = True
+                    break
+                if math.hypot(*(cur[-1] - p[-1])) < tol:
+                    cur = cur + p[::-1][1:]
+                    pieces.pop(j)
+                    changed = True
+                    break
+        rings.append(cur)
+    return rings
+
+
+# ---------------------------------------------------------------- 组装
+
+def load_scene(mpj_path, pcolor=None, color_profile=None):
+    """读 .MPJ 与各图层，返回 Scene（颜色/图案/符号都已解析成形状）。"""
+    sl = core.slib()
+    mw = core.wl()
+    page, layers = read_mpj(mpj_path)
+    scene = Scene(page)
+
+    color_info = colors_mod.resolve(pcolor or color_profile)
+    table = color_info["table"]
+    lib_dir = Path(color_info["path"]).parent if color_info["path"] else None
+    linesty = fillgrph = subgraph = False
+
+    for layer in layers:
+        p = resolve_layer(mpj_path, layer)
+        if not p.exists():
+            scene.skipped.append(str(p))
+            continue
+        ext = p.suffix.upper()
+        if ext == ".WP":
+            wp = mw.read_wp(str(p))
+            for area in wp["areas"]:
+                if fillgrph is False and lib_dir:
+                    fp = lib_dir / "Fillgrph.lib"
+                    fillgrph = sl.read_fillgrph(fp) if fp.exists() else None
+                pat = None
+                spacing = 10.0
+                if area.get("pattern") and fillgrph:
+                    spacing = float(area.get("pattern_spacing") or 10.0)
+                    pat = _pattern_shapes(sl, fillgrph, area["pattern"], table)
+                    pat = pat or None
+                scene.areas.append(AreaItem(
+                    rings=_area_rings(wp, area["id"]),
+                    color=_rgb(sl, table, area["color"]),
+                    pattern=pat, spacing_mm=spacing))
+            for arc in wp["arcs"]:
+                scene.lines.append(LineItem(
+                    pts=[(float(x), float(y)) for x, y in arc["xy"]],
+                    color=_rgb(sl, table, arc.get("color") or 1),
+                    width_mm=float(arc.get("width") or 0.1)))
+        elif ext == ".WL":
+            for ln in mw.read_wl(str(p)):
+                if linesty is False and lib_dir:
+                    lp = lib_dir / "Linesty.lib"
+                    linesty = sl.read_linesty(lp) if lp.exists() else None
+                dash = None
+                if linesty and ln["ltype"] and ln["ltype"] > 1:
+                    dash = _dash(sl, linesty, ln["ltype"])
+                scene.lines.append(LineItem(
+                    pts=[(float(x), float(y)) for x, y in ln["xy"]],
+                    color=_rgb(sl, table, ln["color"]),
+                    width_mm=float(ln.get("width") or 0.1),
+                    dash=dash,
+                    unit_mm=float(ln.get("xcoef") or 1.0)))
+        elif ext == ".WT":
+            b = p.read_bytes()
+            idx, _ds = mw._index(b)
+            cstart, cvol = idx[0]
+            n = cvol // 93 - 1
+            pool_start = idx[1][0] if len(idx) > 1 else None   # 段1 = 文本池
+            for i in range(1, n + 1):
+                off = cstart + i * 93
+                kind = b[off + 31]
+                x, y = struct.unpack_from("<2d", b, off + 7)
+                color = b[off + 75] or 1
+                if kind == 1:                      # 子图点
+                    sym = struct.unpack_from("<h", b, off + 33)[0]
+                    size = struct.unpack_from("<f", b, off + 37)[0] or 2.0
+                    angle = struct.unpack_from("<f", b, off + 45)[0]
+                    if subgraph is False and lib_dir:
+                        sp = lib_dir / "Subgraph.lib"
+                        subgraph = sl.read_subgraph(sp) if sp.exists() else None
+                    if not subgraph:
+                        continue
+                    shapes = _symbol_shapes(sl, subgraph, sym)
+                    if shapes:
+                        scene.points.append(PointItem(x=float(x), y=float(y),
+                                                      color=_rgb(sl, table, color),
+                                                      size_mm=float(size), shapes=shapes,
+                                                      angle=float(angle)))
+                elif kind == 0 and pool_start is not None:   # 注记点（文字）
+                    tlen = struct.unpack_from("<H", b, off + 1)[0]
+                    toff = struct.unpack_from("<I", b, off + 3)[0]
+                    if not tlen or toff + tlen > len(b):
+                        continue
+                    try:
+                        txt = b[pool_start + toff: pool_start + toff + tlen].decode("gbk")
+                    except Exception:
+                        continue
+                    h_mm = struct.unpack_from("<f", b, off + 33)[0] or 2.0
+                    w_mm = struct.unpack_from("<f", b, off + 37)[0] or h_mm
+                    gap = struct.unpack_from("<f", b, off + 41)[0]
+                    ang = struct.unpack_from("<f", b, off + 45)[0]
+                    scene.texts.append(TextItem(
+                        x=float(x), y=float(y), text=txt, h_mm=float(h_mm), w_mm=float(w_mm),
+                        gap_mm=float(gap), angle=float(ang), color=_rgb(sl, table, color),
+                        cnfont=b[off + 49], enfont=b[off + 51], style=b[off + 53]))
+    scene.color = colors_mod.summary(color_info)
+    return scene

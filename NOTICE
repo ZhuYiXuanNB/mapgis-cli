@@ -1,0 +1,22 @@
+mapgis-cli
+==========
+
+本仓库是 ZhuYiXuanNB/mapgis-automation 的产品化分支：只包含命令行工具与出图引擎，
+不含逆向研究记录与系统库数据。
+
+来源与致谢
+----------
+- 早期格式研究与仓库初版由 mapgis-automation 的协作者共同完成，
+  历史见 https://github.com/ZhuYiXuanNB/mapgis-automation
+- 本仓库在其基础上把实现收敛为 Python 包、补齐离线渲染、命令行与账本。
+
+商标与第三方数据
+----------------
+- MAPGIS 是北京中地数码科技有限公司的产品与商标，本仓库与其无隶属关系。
+- 本仓库不包含 MAPGIS 的软件、DLL、系统库（Slib/Subgraph/Linesty/Fillgrph/Pcolor 等）
+  或示例数据。使用本工具处理文件时，请自备合法授权的 MAPGIS 6.7 与系统库。
+- 代码里内置的极小调色板仅作"没有 MAPGIS 时的兜底"，不是 MAPGIS 数据的分发形式。
+
+许可
+----
+MIT，见 LICENSE。

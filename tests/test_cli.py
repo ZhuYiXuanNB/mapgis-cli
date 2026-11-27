@@ -1,0 +1,269 @@
+r"""CLI 冒烟测试（纯 Python 部分，不启动 MAPGIS）。
+
+    python tests\test_cli.py
+"""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ENV = dict(os.environ)
+ENV["PYTHONPATH"] = str(ROOT / "src")
+ENV["PYTHONIOENCODING"] = "utf-8"
+ENV["MAPGIS_AUTO_HOME"] = str(ROOT)
+sys.path.insert(0, str(ROOT / "src"))
+
+PASS, FAIL = [], []
+
+
+def check(name, cond, detail=""):
+    if cond:
+        PASS.append(name)
+        print("  ok   " + name)
+    else:
+        FAIL.append(name + (" " + str(detail) if detail else ""))
+        print("  FAIL " + name + " " + str(detail))
+
+
+def run(*args):
+    p = subprocess.run([sys.executable, "-m", "mapgis_auto.cli"] + list(args),
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", cwd=str(ROOT), env=ENV)
+    return p
+
+
+def jrun(*args):
+    p = run(*(list(args) + ["--json"]))
+    try:
+        return json.loads(p.stdout), p
+    except Exception:
+        return None, p
+
+
+def main():
+    out_dir0 = ROOT / "work" / "cli_test"
+    out_dir0.mkdir(parents=True, exist_ok=True)
+    ENV["MAPGIS_LEDGER"] = str(out_dir0 / "ledger.jsonl")
+    if (out_dir0 / "ledger.jsonl").exists():
+        (out_dir0 / "ledger.jsonl").unlink()
+    slib = ROOT / "work" / "slib" / "Slib"
+    pcolor = slib / "Pcolor.lib"
+    linesty = slib / "Linesty.lib"
+    fillgrph = slib / "Fillgrph.lib"
+
+    if pcolor.exists():
+        data, p = jrun("lib", "info", str(pcolor))
+        check("lib info pcolor 退出码", p.returncode == 0, p.stderr[-300:])
+        check("lib info pcolor 颜色数 > 1000", bool(data) and data.get("colors", 0) > 1000,
+              data and data.get("colors"))
+        check("lib info pcolor 颜色 2 = 青",
+              bool(data) and data["sample"]["2"] == [255, 0, 0, 0], data and data.get("sample", {}).get("2"))
+        data, p = jrun("lib", "colors", str(pcolor), "--numbers", "1,2,3,9")
+        check("lib colors 指定号", bool(data) and [c["no"] for c in data["colors"]] == [1, 2, 3, 9],
+              data and [c["no"] for c in data["colors"]])
+        check("lib colors 白 = (255,255,255)",
+              bool(data) and data["colors"][3]["rgb"] == [255, 255, 255],
+              data and data["colors"][3]["rgb"])
+
+    if linesty.exists():
+        data, p = jrun("lib", "info", str(linesty))
+        check("lib info linesty 线型 66", bool(data) and data.get("linetypes") == 66,
+              data and data.get("linetypes"))
+        check("linesty 平铺周期 1.0", bool(data) and data.get("tile_period") == 1.0)
+
+    if fillgrph.exists():
+        data, p = jrun("lib", "info", str(fillgrph))
+        check("lib info fillgrph 图案 193", bool(data) and data.get("patterns") == 193,
+              data and data.get("patterns"))
+
+    sample_wl = ROOT / "docs" / "samples" / "linetype" / "lt6.WL"
+    if sample_wl.exists():
+        data, p = jrun("wl", "read", str(sample_wl))
+        check("wl read 6 条线", bool(data) and data.get("lines") == 6, data and data.get("lines"))
+        check("wl read 线型集合", bool(data) and data.get("ltypes") == [1, 2, 3, 5, 8, 16],
+              data and data.get("ltypes"))
+
+    wp = ROOT / "work" / "symtest" / "area_pattern.WP"
+    if wp.exists():
+        data, p = jrun("wp", "read", str(wp))
+        check("wp read 3 个区", bool(data) and data.get("areas") == 3, data and data.get("areas"))
+        check("wp read 图案号 1/6/24",
+              bool(data) and [a["pattern"] for a in data["sample"]] == [1, 6, 24],
+              data and [a["pattern"] for a in data["sample"]])
+
+    # proj make：用仓库样例拼一个工程
+    out_dir = ROOT / "work" / "cli_test"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if sample_wl.exists():
+        mpj = out_dir / "t.mpj"
+        data, p = jrun("proj", "make", "--layers", str(sample_wl), "--out", str(mpj),
+                       "--dir", str(out_dir))
+        check("proj make 退出码", p.returncode == 0, p.stderr[-300:])
+        check("proj make 写出文件", mpj.exists() and mpj.stat().st_size > 1000,
+              mpj.stat().st_size if mpj.exists() else 0)
+        check("proj make 图层数 1", bool(data) and data.get("layers") == 1, data)
+
+    # wp write / wl render
+    rings = out_dir / "rings.json"
+    rings.parent.mkdir(parents=True, exist_ok=True)
+    rings.write_text(json.dumps({
+        "rings": [[[100, 100], [300, 100], [300, 250], [100, 250]],
+                  [[400, 100], [600, 100], [600, 250], [400, 250]]],
+        "colors": [6, 5], "patterns": [6, 0], "spacing": 25}), encoding="utf-8")
+    tpl = ROOT / "work" / "colorout" / "色表.WP"
+    if tpl.exists():
+        wp_out = out_dir / "w2.WP"
+        if wp_out.exists():
+            wp_out.unlink()
+        data, p = jrun("wp", "write", "--rings", str(rings), "--out", str(wp_out), "--dry-run")
+        check("wp write dry-run 不写文件", not wp_out.exists())
+        data, p = jrun("wp", "write", "--rings", str(rings), "--out", str(wp_out),
+                       "--template", str(tpl))
+        check("wp write 退出码", p.returncode == 0, p.stderr[-300:])
+        check("wp write 写出文件", wp_out.exists() and wp_out.stat().st_size > 1000)
+        data, p = jrun("wp", "read", str(wp_out))
+        check("wp write 图案 6/0 写入正确",
+              bool(data) and [a["pattern"] for a in data["sample"]] == [6, 0],
+              data and [a["pattern"] for a in data["sample"]])
+        check("wp write 颜色 6/5 写入正确",
+              bool(data) and [a["color"] for a in data["sample"]] == [6, 5],
+              data and [a["color"] for a in data["sample"]])
+
+    if sample_wl.exists():
+        png = out_dir / "r.png"
+        if png.exists():
+            png.unlink()
+        data, p = jrun("wl", "render", str(sample_wl), "--out", str(png), "--width", "600")
+        check("wl render 写出 PNG", png.exists() and png.stat().st_size > 500,
+              png.stat().st_size if png.exists() else 0)
+        check("wl render 返回字节数", bool(data) and (data.get("bytes") or 0) > 500, data)
+
+    # 颜色库解析（含用户改过系统库的场景）
+    pcol = ROOT / "work" / "slib" / "Slib" / "Pcolor.lib"
+    if pcol.exists():
+        data, p = jrun("color", "path", "--pcolor", str(pcol))
+        check("color path 有指纹", bool(data) and len(data.get("sha256", "")) == 16, data)
+        check("color path 颜色数 > 1000", bool(data) and data.get("colors", 0) > 1000, data)
+
+        # 复制一份、把颜色 6 改成别的值 -> sanity 应该失败
+        mod = out_dir / "Pcolor_mod.lib"
+        raw = bytearray(pcol.read_bytes())
+        o = 124 + 6 * 32
+        raw[o:o + 4] = bytes([255, 0, 0, 0])
+        mod.write_bytes(bytes(raw))
+        data, p = jrun("color", "check", "--pcolor", str(mod))
+        check("改过的库能被识别", bool(data) and data.get("sanity", {}).get("ok") is False, data)
+        check("问题色号是 6",
+              bool(data) and any(i["no"] == 6 for i in data["sanity"]["issues"]),
+              data and data.get("sanity"))
+
+    # 文字点（注记）
+    ct = ROOT / "work" / "colorout" / "色表.WT"
+    if ct.exists():
+        ct_dir = out_dir / "ct"
+        ct_dir.mkdir(parents=True, exist_ok=True)
+        import shutil as _sh
+        dst = ct_dir / "色表.WT"
+        try:
+            if dst.exists():
+                os.chmod(dst, 0o666)      # 源文件带只读属性时拷过来也会只读
+                dst.unlink()
+        except OSError:
+            pass
+        _sh.copyfile(ct, dst)
+        try:
+            os.chmod(dst, 0o666)
+        except OSError:
+            pass
+        mpj = ct_dir / "ct.mpj"
+        jrun("proj", "make", "--layers", "色表.WT", "--out", str(mpj), "--dir", str(ct_dir))
+        from mapgis_auto import model as _model
+        scene = _model.load_scene(str(mpj))
+        check("文字点解析 > 1000", len(scene.texts) > 1000, len(scene.texts))
+        check("文字内容可读", bool(scene.texts) and scene.texts[0].text.startswith("No:"),
+              scene.texts[0].text if scene.texts else "")
+        png = ct_dir / "ct.png"
+        data, p = jrun("render", "mpj", "--mpj", str(mpj), "--out", str(png), "--dpi", "72")
+        check("文字工程能出图", png.exists() and png.stat().st_size > 1000)
+
+    # 离线栅格化 render mpj
+    mpj_for_render = out_dir / "render.mpj"
+    if sample_wl.exists():
+        jrun("proj", "make", "--layers", str(sample_wl), "--out", str(mpj_for_render),
+             "--dir", str(out_dir))
+        png = out_dir / "off.png"
+        if png.exists():
+            png.unlink()
+        data, p = jrun("render", "mpj", "--mpj", str(mpj_for_render), "--out", str(png),
+                       "--dpi", "96", "--dry-run")
+        check("render mpj dry-run 不写文件", not png.exists())
+        data, p = jrun("render", "mpj", "--mpj", str(mpj_for_render), "--out", str(png),
+                       "--dpi", "96")
+        check("render mpj 退出码", p.returncode == 0, p.stderr[-300:])
+        check("render mpj 写出图片", png.exists() and png.stat().st_size > 500,
+              png.stat().st_size if png.exists() else 0)
+        check("render mpj 尺寸与页面一致",
+              bool(data) and data.get("size") == [int(round(230 * 96 / 25.4)),
+                                                  int(round(190 * 96 / 25.4))],
+              data and data.get("size"))
+
+    # dry-run + 账本
+    if sample_wl.exists():
+        dry = out_dir / "dry.mpj"
+        if dry.exists():
+            dry.unlink()
+        data, p = jrun("proj", "make", "--layers", str(sample_wl), "--out", str(dry),
+                       "--dir", str(out_dir), "--dry-run")
+        check("dry-run 不写文件", not dry.exists())
+        check("dry-run 返回计划", bool(data) and data.get("dryRun") is True, data)
+        check("dry-run 记入账本", bool(data) and data.get("ledgerId"), data)
+
+        real = out_dir / "real.mpj"
+        if real.exists():
+            real.unlink()
+        data, p = jrun("proj", "make", "--layers", str(sample_wl), "--out", str(real),
+                       "--dir", str(out_dir))
+        check("apply 写出文件", real.exists())
+        check("apply 返回 ledgerId", bool(data) and data.get("ledgerId"), data)
+
+        data, p = jrun("ledger", "verify")
+        check("ledger verify 通过", bool(data) and data.get("ok") is True, data)
+
+        with open(real, "ab") as fh:
+            fh.write(b"tamper")
+        data, p = jrun("ledger", "verify")
+        check("篡改后 verify 失败", bool(data) and data.get("ok") is False, data)
+        check("篡改原因 sha256_mismatch",
+              bool(data) and data.get("failed") and data["failed"][0]["reason"] == "sha256_mismatch",
+              data)
+
+    # call：单入口调用
+    data, p = jrun("call", "--list")
+    check("call --list 工具数 15", bool(data) and len(data.get("tools", [])) == 15,
+          data and len(data.get("tools", [])))
+    if pcolor.exists():
+        args_file = out_dir / "args.json"
+        args_file.parent.mkdir(parents=True, exist_ok=True)
+        args_file.write_text(json.dumps({"tool": "lib.info",
+                                         "arguments": {"path": str(pcolor)}}), encoding="utf-8")
+        data, p = jrun("call", "--arguments", str(args_file))
+        check("call 按文件调用 lib.info", bool(data) and data.get("kind") == "pcolor", data)
+    data, p = jrun("call", "--json-args", "{}")
+    check("call 空参数 -> 非零退出码", p.returncode != 0, p.returncode)
+
+    # 错误路径
+    data, p = jrun("lib", "info", str(ROOT / "no_such_file.lib"))
+    check("不存在文件 -> 非零退出码", p.returncode != 0, p.returncode)
+    check("不存在文件 -> JSON 带 error", bool(data) and data.get("ok") is False, data)
+
+    print()
+    print("通过 %d 项，失败 %d 项" % (len(PASS), len(FAIL)))
+    for f in FAIL:
+        print("  - " + f)
+    return 0 if not FAIL else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
