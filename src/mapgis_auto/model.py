@@ -30,6 +30,7 @@ class Scene:
         self.lines = []             # LineItem
         self.points = []            # PointItem（子图点）
         self.texts = []             # TextItem（注记点）
+        self.layers = []            # [{"name": "点.WT", "kind": "WT"}]
         self.skipped = []           # 找不到的图层路径
 
     def as_dict(self):
@@ -40,34 +41,36 @@ class Scene:
 
 class AreaItem:
     __slots__ = ("rings", "color", "pattern", "spacing_mm",
-                 "outline_color", "outline_width_mm")
+                 "outline_color", "outline_width_mm", "layer")
 
     def __init__(self, rings, color, pattern=None, spacing_mm=10.0,
-                 outline_color=(0, 0, 0), outline_width_mm=0.1):
+                 outline_color=(0, 0, 0), outline_width_mm=0.1, layer=0):
         self.rings = rings
         self.color = color
         self.pattern = pattern          # [ (kind, pts[0..1], rgb, width_mm), ... ] 或 None
         self.spacing_mm = spacing_mm
         self.outline_color = outline_color
         self.outline_width_mm = outline_width_mm
+        self.layer = layer
 
 
 class LineItem:
-    __slots__ = ("pts", "color", "width_mm", "dash", "unit_mm")
+    __slots__ = ("pts", "color", "width_mm", "dash", "unit_mm", "layer")
 
-    def __init__(self, pts, color, width_mm=0.1, dash=None, unit_mm=1.0):
+    def __init__(self, pts, color, width_mm=0.1, dash=None, unit_mm=1.0, layer=0):
         self.pts = pts
         self.color = color
         self.width_mm = width_mm
         self.dash = dash                # [ (on, off) in 单位 ], None = 实线
         self.unit_mm = unit_mm          # 1 个线型单位 = 多少毫米
+        self.layer = layer
 
 
 class TextItem:
     __slots__ = ("x", "y", "text", "h_mm", "w_mm", "gap_mm", "angle", "color",
-                 "cnfont", "enfont", "style")
+                 "cnfont", "enfont", "style", "layer")
 
-    def __init__(self, x, y, text, h_mm, w_mm, gap_mm, angle, color, cnfont, enfont, style):
+    def __init__(self, x, y, text, h_mm, w_mm, gap_mm, angle, color, cnfont, enfont, style, layer=0):
         self.x = x
         self.y = y
         self.text = text
@@ -79,12 +82,13 @@ class TextItem:
         self.cnfont = cnfont
         self.enfont = enfont
         self.style = style
+        self.layer = layer
 
 
 class PointItem:
-    __slots__ = ("x", "y", "color", "size_mm", "shapes", "angle")
+    __slots__ = ("x", "y", "color", "size_mm", "shapes", "angle", "layer")
 
-    def __init__(self, x, y, color, size_mm, shapes, angle=0.0):
+    def __init__(self, x, y, color, size_mm, shapes, angle=0.0, layer=0):
         self.x = x
         self.y = y
         self.color = color
@@ -256,6 +260,8 @@ def load_scene(mpj_path, pcolor=None, color_profile=None):
             scene.skipped.append(str(p))
             continue
         ext = p.suffix.upper()
+        lidx = len(scene.layers)
+        scene.layers.append({"name": p.name, "kind": ext[1:]})
         if ext == ".WP":
             wp = mw.read_wp(str(p))
             for area in wp["areas"]:
@@ -271,12 +277,12 @@ def load_scene(mpj_path, pcolor=None, color_profile=None):
                 scene.areas.append(AreaItem(
                     rings=_area_rings(wp, area["id"]),
                     color=_rgb(sl, table, area["color"]),
-                    pattern=pat, spacing_mm=spacing))
+                    pattern=pat, spacing_mm=spacing, layer=lidx))
             for arc in wp["arcs"]:
                 scene.lines.append(LineItem(
                     pts=[(float(x), float(y)) for x, y in arc["xy"]],
                     color=_rgb(sl, table, arc.get("color") or 1),
-                    width_mm=float(arc.get("width") or 0.1)))
+                    width_mm=float(arc.get("width") or 0.1), layer=lidx))
         elif ext == ".WL":
             for ln in mw.read_wl(str(p)):
                 if linesty is False and lib_dir:
@@ -290,7 +296,7 @@ def load_scene(mpj_path, pcolor=None, color_profile=None):
                     color=_rgb(sl, table, ln["color"]),
                     width_mm=float(ln.get("width") or 0.1),
                     dash=dash,
-                    unit_mm=float(ln.get("xcoef") or 1.0)))
+                    unit_mm=float(ln.get("xcoef") or 1.0), layer=lidx))
         elif ext == ".WT":
             b = p.read_bytes()
             idx, _ds = mw._index(b)
@@ -316,7 +322,7 @@ def load_scene(mpj_path, pcolor=None, color_profile=None):
                         scene.points.append(PointItem(x=float(x), y=float(y),
                                                       color=_rgb(sl, table, color),
                                                       size_mm=float(size), shapes=shapes,
-                                                      angle=float(angle)))
+                                                      angle=float(angle), layer=lidx))
                 elif kind == 0 and pool_start is not None:   # 注记点（文字）
                     tlen = struct.unpack_from("<H", b, off + 1)[0]
                     toff = struct.unpack_from("<I", b, off + 3)[0]
@@ -333,7 +339,8 @@ def load_scene(mpj_path, pcolor=None, color_profile=None):
                     scene.texts.append(TextItem(
                         x=float(x), y=float(y), text=txt, h_mm=float(h_mm), w_mm=float(w_mm),
                         gap_mm=float(gap), angle=float(ang), color=_rgb(sl, table, color),
-                        cnfont=b[off + 49], enfont=b[off + 51], style=b[off + 53]))
+                        cnfont=b[off + 49], enfont=b[off + 51], style=b[off + 53],
+                        layer=lidx))
     scene.color = colors_mod.summary(color_info)
     return scene
 
@@ -368,9 +375,11 @@ def scene_to_dict(scene):
         "lines": [],
         "points": [],
         "texts": [],
+        "layers": list(getattr(scene, "layers", [])),
     }
     for a in scene.areas:
-        item = {"rings": [_flat(r) for r in a.rings], "color": _rgb_list(a.color)}
+        item = {"rings": [_flat(r) for r in a.rings], "color": _rgb_list(a.color),
+                "layer": int(a.layer)}
         if a.pattern:
             item["spacing"] = _r2(a.spacing_mm)
             item["pattern"] = [
@@ -379,7 +388,8 @@ def scene_to_dict(scene):
             ]
         data["areas"].append(item)
     for ln in scene.lines:
-        item = {"pts": _flat(ln.pts), "color": _rgb_list(ln.color), "width": _r2(ln.width_mm)}
+        item = {"pts": _flat(ln.pts), "color": _rgb_list(ln.color), "width": _r2(ln.width_mm),
+                "layer": int(ln.layer)}
         if ln.dash:
             item["dash"] = [[_r2(a), _r2(b)] for a, b in ln.dash]
             item["unit"] = _r2(ln.unit_mm)
@@ -387,7 +397,7 @@ def scene_to_dict(scene):
     for pt in scene.points:
         data["points"].append({
             "x": _r2(pt.x), "y": _r2(pt.y), "color": _rgb_list(pt.color),
-            "size": _r2(pt.size_mm), "angle": _r2(pt.angle),
+            "size": _r2(pt.size_mm), "angle": _r2(pt.angle), "layer": int(pt.layer),
             "shapes": [{"type": int(t), "pts": _flat(pts), "width": _r2(w)}
                        for t, pts, w in pt.shapes],
         })
@@ -396,7 +406,7 @@ def scene_to_dict(scene):
             "x": _r2(tx.x), "y": _r2(tx.y), "text": tx.text,
             "h": _r2(tx.h_mm), "w": _r2(tx.w_mm), "gap": _r2(tx.gap_mm),
             "angle": _r2(tx.angle), "color": _rgb_list(tx.color),
-            "cnfont": int(tx.cnfont), "enfont": int(tx.enfont),
+            "cnfont": int(tx.cnfont), "enfont": int(tx.enfont), "layer": int(tx.layer),
         })
     return data
 
@@ -430,27 +440,29 @@ def scene_to_compact(scene):
         if a.pattern:
             pat = [[0 if k == "fill" else 1, flat(pts), rgb(c), q(w)]
                    for k, pts, c, w in a.pattern]
-        areas.append([ [flat(r) for r in a.rings], rgb(a.color), q(a.spacing_mm), pat ])
+        areas.append([ [flat(r) for r in a.rings], rgb(a.color), q(a.spacing_mm), pat, int(a.layer) ])
 
     lines = []
     for ln in scene.lines:
         dash = [[q(x), q(y)] for x, y in ln.dash] if ln.dash else None
         lines.append([flat(ln.pts), rgb(ln.color), q(ln.width_mm),
-                      dash, q(ln.unit_mm) if ln.dash else None])
+                      dash, q(ln.unit_mm) if ln.dash else None, int(ln.layer)])
 
     points = []
     for pt in scene.points:
         shapes = [[int(t), flat(pts), q(w)] for t, pts, w in pt.shapes]
-        points.append([q(pt.x), q(pt.y), rgb(pt.color), q(pt.size_mm), q(pt.angle), shapes])
+        points.append([q(pt.x), q(pt.y), rgb(pt.color), q(pt.size_mm), q(pt.angle), shapes,
+                       int(pt.layer)])
 
     texts = []
     for tx in scene.texts:
         texts.append([q(tx.x), q(tx.y), tx.text, q(tx.h_mm), q(tx.w_mm), q(tx.gap_mm),
-                      q(tx.angle), rgb(tx.color), int(tx.cnfont), int(tx.enfont)])
+                      q(tx.angle), rgb(tx.color), int(tx.cnfont), int(tx.enfont), int(tx.layer)])
 
     return {
         "format": "mapgis-scene/v2",
         "page": [q(v) for v in scene.page],
+        "layers": list(getattr(scene, "layers", [])),
         "color": getattr(scene, "color", None),
         "areas": areas,
         "lines": lines,

@@ -180,6 +180,18 @@ def main():
         check("scene 区数一致", len(sc["areas"]) == data.get("areas"), sc.get("areas"))
         check("scene 页面是 4 个数", len(sc.get("page", [])) == 4, sc.get("page"))
 
+    # 场景带图层信息（预览器的图层开关/拾取依赖它）
+    lay = out_dir / "scene_layers.json"
+    data, p = jrun("scene", "export", "--mpj", str(mpj), "--out", str(lay))
+    check("scene 带 layers", bool(data), data)
+    if lay.exists():
+        import json as _json
+        sc = _json.loads(lay.read_text(encoding="utf-8"))
+        check("layers 非空", isinstance(sc.get("layers"), list) and len(sc["layers"]) >= 1, sc.get("layers"))
+        check("图元带 layer 下标",
+              all(len(a) >= 5 for a in sc["areas"]) and all(len(l) >= 6 for l in sc["lines"]),
+              (sc["areas"][:1], sc["lines"][:1]))
+
     # 场景 JSON v2 紧凑格式 + gzip
     v2 = out_dir / "scene2.json"
     data, p = jrun("scene", "export", "--mpj", str(mpj), "--out", str(v2), "--gzip")
