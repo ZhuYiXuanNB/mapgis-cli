@@ -13,6 +13,7 @@ ENV = dict(os.environ)
 ENV["PYTHONPATH"] = str(ROOT / "src")
 ENV["PYTHONIOENCODING"] = "utf-8"
 ENV["MAPGIS_AUTO_HOME"] = str(ROOT)
+os.environ["MAPGIS_AUTO_HOME"] = str(ROOT)
 sys.path.insert(0, str(ROOT / "src"))
 
 PASS, FAIL = [], []
