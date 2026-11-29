@@ -50,7 +50,7 @@ cd mapgis-cli
 powershell -ExecutionPolicy Bypass -File install.ps1
 ~~~
 
-安装脚本会：装 `mapgis` / `mapgis-render` 两个命令 → 写用户级 `MAPGIS_AUTO_HOME` → 跑 61 项自检。
+安装脚本会：装 `mapgis` / `mapgis-render` 两个命令 → 写用户级 `MAPGIS_AUTO_HOME` → 跑一遍自检（全新机器 19 项全过；本机带 MAPGIS 系统库样例时 61 项）。
 
 ~~~powershell
 # 1) 看系统库
