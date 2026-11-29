@@ -166,9 +166,22 @@ _FONT_PATHS = [
 ]
 
 
-def _font(size_px):
+_FONT_PATHS = [
+    r"C:\Windows\Fonts\simsun.ttc",      # 宋体：MAPGIS 默认中文注记字体
+    r"C:\Windows\Fonts\simfang.ttf",
+    r"C:\Windows\Fonts\msyh.ttc",
+    r"C:\Windows\Fonts\simhei.ttf",
+]
+
+# 实测（fonts2_montage）：MAPGIS enfont=2 的 ASCII 是衬线体（Times 类，A 墨迹 ≈0.72em），
+# 而宋体的拉丁字形只有 ≈0.54em —— 混排时英文会明显偏窄。故 ASCII 单独用 Times。
+_LATIN_FONT = r"C:\Windows\Fonts\times.ttf"
+
+
+def _font(size_px, cjk=True):
     from PIL import ImageFont
-    for path in _FONT_PATHS:
+    paths = _FONT_PATHS if cjk else [_LATIN_FONT] + _FONT_PATHS
+    for path in paths:
         try:
             return ImageFont.truetype(path, size_px)
         except Exception:
@@ -176,42 +189,64 @@ def _font(size_px):
     return ImageFont.load_default()
 
 
+def _is_cjk(ch):
+    return ord(ch) > 0x2E7F
+
+
+def _render_line(text, h_px, color):
+    """逐字排版：CJK 用宋体、ASCII 用 Times（对应 .WT 的 cnfont/enfont）。"""
+    from PIL import Image, ImageDraw
+    fonts = {}
+    widths = []
+    for ch in text:
+        key = _is_cjk(ch)
+        f = fonts.get(key)
+        if f is None:
+            f = _font(h_px, cjk=key)
+            fonts[key] = f
+        widths.append(f.getlength(ch))
+    total = max(1, int(round(sum(widths))))
+    pad = int(h_px * 1.5)
+    canvas = Image.new("RGBA", (total + pad * 2, int(h_px * 2.2) + pad), (0, 0, 0, 0))
+    d = ImageDraw.Draw(canvas)
+    x = float(pad)
+    base = pad + int(h_px * 1.05)
+    for ch, w in zip(text, widths):
+        f = fonts[_is_cjk(ch)]
+        d.text((x, base), ch, font=f, fill=color, anchor="ls")
+        x += w
+    return canvas
+
+
 def _draw_texts(img, scene, k, T):
     from PIL import Image, ImageDraw
-    cache = {}
     for tx in scene.texts:
-        # 实测（h=3/4/6 mm，300dpi）：字高字段就是 em（墨迹高 ≈ 0.93*字高），不需要放大系数。
+        # 实测：字高字段就是 em（墨迹高 ≈0.93*字高）
         h_px = max(4, int(round(tx.h_mm * k)))
-        font = cache.get(h_px)
-        if font is None:
-            font = _font(h_px)
-            cache[h_px] = font
-        # 字宽 / 字高 比 → 横向拉伸
+        tmp = _render_line(tx.text, h_px, tx.color)
         sx = 1.0 if not tx.h_mm else max(0.2, (tx.w_mm or tx.h_mm) / tx.h_mm)
-        # 实测标定（色表.WT 的 ASCII 注记）：宋体渲染比 MAPGIS 宽约 1/0.78
-        if all(ord(ch) < 128 for ch in tx.text):
-            sx *= 0.78
-        pad = int(h_px * 2)
-        tmp = Image.new("RGBA", (max(8, len(tx.text) * h_px * 2 + pad * 2), h_px * 3 + pad), (0, 0, 0, 0))
-        d = ImageDraw.Draw(tmp)
-        d.text((pad, pad), tx.text, font=font, fill=tx.color)
         ink = tmp.getbbox()
         if not ink:
             continue
-        tmp = tmp.crop(ink)              # 紧贴墨迹，锚点按墨迹左上角算
+        tmp = tmp.crop(ink)
         if abs(sx - 1.0) > 0.02:
             tmp = tmp.resize((max(1, int(tmp.size[0] * sx)), tmp.size[1]), Image.LANCZOS)
 
-        # 注记样式（@53）实测：0x01 左斜、0x02 右斜、0x04 纵向拉伸；其余位在输出里无可见变化
+        # 注记样式（@53）实测量级：0x01 左斜 +0.23、0x02 右斜 -0.38、0x04 斜 +0.335 且纵向 ×1.16
         style = int(getattr(tx, "style", 0) or 0)
-        shear = 0.34 if (style & 0x01) else (-0.27 if (style & 0x02) else 0.0)
-        sy = 1.16 if (style & 0x04) else 1.0
-        y_shift = 0
+        shear, sy = 0.0, 1.0
+        if style & 0x01:
+            shear = 0.23
+        elif style & 0x02:
+            shear = -0.38
+        if style & 0x04:
+            shear += 0.335
+            sy = 1.16
+        w_keep = None
         if sy != 1.0:
             w0, h0 = tmp.size
+            w_keep = w0
             tmp = tmp.resize((w0, max(1, int(h0 * sy))), Image.LANCZOS)
-            y_shift = int((h0 * (sy - 1.0)) * 0.85)
-        x_shift = 0
         if abs(shear) > 1e-3:
             w1, h1 = tmp.size
             extra = int(abs(shear) * h1) + 2
@@ -219,12 +254,13 @@ def _draw_texts(img, scene, k, T):
             c_off = -abs(shear) * h1 if shear < 0 else 0.0
             canvas.paste(tmp.transform((w1 + extra, h1), Image.AFFINE,
                                        (1.0, -shear, c_off, 0.0, 1.0, 0.0), Image.BICUBIC), (0, 0))
-            bb2 = canvas.getbbox()
-            tmp = canvas.crop(bb2) if bb2 else canvas
+            bb = canvas.getbbox()
+            tmp = canvas.crop(bb) if bb else canvas
+            if w_keep:                      # 实测：0x04 的字宽不变（剪切后要压回原宽）
+                tmp = tmp.resize((max(1, w_keep), tmp.size[1]), Image.LANCZOS)
         if tx.angle:
             tmp = tmp.rotate(-tx.angle, expand=True, resample=Image.BICUBIC)
         x, y = T(tx.x, tx.y)
-        # 锚点 = 墨迹左上角 + (0.175h, 0.97h)（h=3/4/6 mm 实测，横向偏移完全吻合）
         h_mm = tx.h_mm or 1.0
-        img.paste(tmp, (int(round(x + 0.175 * h_mm * k)) - x_shift,
-                        int(round(y - 0.97 * h_mm * k)) + y_shift), tmp)
+        img.paste(tmp, (int(round(x + 0.175 * h_mm * k)),
+                        int(round(y - 0.97 * h_mm * k))), tmp)
