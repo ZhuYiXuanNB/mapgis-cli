@@ -96,6 +96,7 @@ def main():
     # proj make：用仓库样例拼一个工程
     out_dir = ROOT / "work" / "cli_test"
     out_dir.mkdir(parents=True, exist_ok=True)
+    mpj = None
     if sample_wl.exists():
         mpj = out_dir / "t.mpj"
         data, p = jrun("proj", "make", "--layers", str(sample_wl), "--out", str(mpj),
@@ -149,6 +150,12 @@ def main():
     check("wl write 文件存在", wl_out.exists() and wl_out.stat().st_size > 600, wl_out.stat().st_size if wl_out.exists() else 0)
     data, p = jrun("wl", "read", str(wl_out), "--json")
     check("wl write 后能读回", bool(data) and data.get("lines") == 2, data)
+
+    # 没有仓库样例时，用刚写出的 .WL 拼一个工程，保证后续用例自足
+    if mpj is None:
+        mpj = out_dir / "t.mpj"
+        jrun("proj", "make", "--layers", str(wl_out), "--out", str(mpj),
+             "--dir", str(out_dir), "--page", "0,0,20,30")
 
     # 颜色库解析（含用户改过系统库的场景）
     pcol = ROOT / "work" / "slib" / "Slib" / "Pcolor.lib"
