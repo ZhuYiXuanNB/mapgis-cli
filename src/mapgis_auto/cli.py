@@ -16,6 +16,7 @@ import sys
 
 from . import colors as colors_mod
 from . import core, export as export_mod, ledger as ledger_mod, lib as lib_mod
+from . import model as model_mod
 from . import proj as proj_mod, raster as raster_mod, render as render_mod, write as write_mod
 
 # 工具名 -> (group, cmd, 参数表)；参数表项 = (JSON 键, 命令行开关或 None=位置参数, 类型)
@@ -43,6 +44,8 @@ TOOL_ARGS = {
     "module.launch": ("module", "launch", [("module", "--module", "str"), ("open", "--open", "str"),
                                            ("force", "--force", "switch")]),
     "module.screenshot": ("module", "screenshot", [("title", "--title", "str"), ("out", "--out", "str")]),
+    "scene.export": ("scene", "export", [("mpj", "--mpj", "str"), ("out", "--out", "str"),
+                                         ("pcolor", "--pcolor", "str")]),
     "wl.write": ("wl", "write", [("csv", "--csv", "str"), ("out", "--out", "str"),
                                  ("width", "--width", "float"), ("color", "--color", "int"),
                                  ("ltype", "--ltype", "int"), ("xcoef", "--xcoef", "float"),
@@ -156,6 +159,13 @@ def build_parser():
     s_lnw.add_argument("--xcoef", type=float, default=1.0)
     s_lnw.add_argument("--dry-run", action="store_true")
 
+    p_scene = sub.add_parser("scene", help="导出与平台无关的绘制场景 JSON（手机端可直接渲染）")
+    s_scene = p_scene.add_subparsers(dest="cmd", required=True)
+    se = s_scene.add_parser("export", help=".MPJ -> mapgis-scene/v1 JSON")
+    se.add_argument("--mpj", required=True)
+    se.add_argument("--out", required=True)
+    se.add_argument("--pcolor", default=None)
+
     p_col = sub.add_parser("color", help="颜色库解析（颜色号 -> RGB）")
     s_col = p_col.add_subparsers(dest="cmd", required=True)
     cs = s_col.add_parser("scan", help="解析 Pcolor.lib 并写入指纹缓存")
@@ -238,6 +248,19 @@ def run_tool(args):
         return export_mod.launch(args.module, args.open, args.force)
     if args.group == "module" and args.cmd == "screenshot":
         return export_mod.screenshot(args.title, args.out)
+    if args.group == "scene" and args.cmd == "export":
+        import json as _json
+        from pathlib import Path as _P
+        sc = model_mod.load_scene(args.mpj, pcolor=args.pcolor)
+        data = model_mod.scene_to_dict(sc)
+        _P(args.out).parent.mkdir(parents=True, exist_ok=True)
+        _P(args.out).write_text(_json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+                                encoding="utf-8")
+        return {"ok": True, "out": args.out, "format": data["format"],
+                "page": data["page"], "areas": len(data["areas"]),
+                "lines": len(data["lines"]), "points": len(data["points"]),
+                "texts": len(data["texts"]), "bytes": _P(args.out).stat().st_size}
+
     if args.group == "wl" and args.cmd == "write":
         return write_mod.write_wl_csv(args.csv, args.out, width=args.width,
                                       color=args.color, ltype=args.ltype,

@@ -169,6 +169,17 @@ def main():
               bool(data) and any(i["no"] == 6 for i in data["sanity"]["issues"]),
               data and data.get("sanity"))
 
+    # 场景 JSON（手机端/JS 渲染入口）
+    sc_json = out_dir / "scene.json"
+    data, p = jrun("scene", "export", "--mpj", str(mpj), "--out", str(sc_json))
+    check("scene export 成功", bool(data) and data.get("format") == "mapgis-scene/v1", data)
+    check("scene 文件存在", sc_json.exists() and sc_json.stat().st_size > 200)
+    if sc_json.exists():
+        import json as _json
+        sc = _json.loads(sc_json.read_text(encoding="utf-8"))
+        check("scene 区数一致", len(sc["areas"]) == data.get("areas"), sc.get("areas"))
+        check("scene 页面是 4 个数", len(sc.get("page", [])) == 4, sc.get("page"))
+
     # 文字点（注记）
     ct = ROOT / "work" / "colorout" / "色表.WT"
     if ct.exists():
@@ -251,7 +262,7 @@ def main():
 
     # call：单入口调用
     data, p = jrun("call", "--list")
-    check("call --list 工具数 16", bool(data) and len(data.get("tools", [])) == 16,
+    check("call --list 工具数 17", bool(data) and len(data.get("tools", [])) == 17,
           data and len(data.get("tools", [])))
     if pcolor.exists():
         args_file = out_dir / "args.json"

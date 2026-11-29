@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>MAPGIS 预览器</title>
+<style>
+  html,body{margin:0;height:100%;background:#eef1f4;overflow:hidden;
+    font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+  #c{display:block;width:100%;height:100%;touch-action:none}
+  #bar{position:fixed;left:8px;top:8px;display:flex;gap:6px;align-items:center;
+    background:#fff;padding:6px 8px;border-radius:8px;box-shadow:0 1px 6px rgba(0,0,0,.15);max-width:92vw}
+  #bar button,#bar label{border:1px solid #ccd3da;background:#f7f9fb;border-radius:6px;
+    padding:4px 8px;font-size:12px;cursor:pointer}
+  #bar button:active{background:#e6edf4}
+  #info{color:#556;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #hint{position:fixed;right:10px;bottom:10px;color:#889;font-size:12px;user-select:none}
+</style>
+<canvas id="c"></canvas>
+<div id="bar">
+  <label>打开 .json<input id="file" type="file" accept=".json,application/json" hidden></label>
+  <button id="fit">适应</button>
+  <span id="info">拖入 mapgis-scene/v1 JSON</span>
+</div>
+<div id="hint">双指缩放 · 拖动平移</div>
+<script>
+"use strict";
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+let scene = null, dpr = 1, W = 0, H = 0;
+const view = { z: 1, tx: 0, ty: 0, k: 1 };   // k: fit 时每毫米像素
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  if (scene) fit(false);
+}
+window.addEventListener("resize", resize);
+
+function pageSize() {
+  const [x0, y0, x1, y1] = scene.page;
+  return { w: Math.max(1e-6, x1 - x0), h: Math.max(1e-6, y1 - y0), x0, y0 };
+}
+
+function fit(redraw = true) {
+  if (!scene) return;
+  const { w, h } = pageSize();
+  const pad = 18;
+  view.k = Math.min((W - pad * 2) / w, (H - pad * 2) / h);
+  view.z = 1;
+  view.tx = (W - w * view.k) / 2;
+  view.ty = (H - h * view.k) / 2;
+  if (redraw) draw();
+}
+
+// 页面毫米 -> 屏幕像素
+function P(x, y) {
+  const { x0, y0, h } = pageSize();
+  const s = view.k * view.z;
+  return [view.tx + (x - x0) * s, view.ty + (h - (y - y0)) * s];
+}
+function px(v) { return view.k * view.z * v; }   // 毫米长度 -> 像素
+
+function draw() {
+  if (!scene) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  // 纸张
+  const [ax, ay] = P(scene.page[0], scene.page[3]);
+  const [bx, by] = P(scene.page[2], scene.page[1]);
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(ax, ay, bx - ax, by - ay);
+
+  for (const a of scene.areas) drawArea(a);
+  for (const l of scene.lines) drawLine(l);
+  for (const p of scene.points) drawPoint(p);
+  for (const t of scene.texts) drawText(t);
+}
+
+function ringsPath(rings) {
+  const path = new Path2D();
+  for (const flat of rings) {
+    for (let i = 0; i < flat.length; i += 2) {
+      const [x, y] = P(flat[i], flat[i + 1]);
+      if (i === 0) path.moveTo(x, y); else path.lineTo(x, y);
+    }
+    path.closePath();
+  }
+  return path;
+}
+
+const tileCache = new Map();
+function patternTile(area) {
+  const key = JSON.stringify(area.pattern) + "|" + area.spacing + "|" + view.k.toFixed(3);
+  if (tileCache.has(key)) return tileCache.get(key);
+  const size = Math.max(4, Math.round(px(area.spacing)));
+  const cnv = document.createElement("canvas");
+  cnv.width = cnv.height = size;
+  const c2 = cnv.getContext("2d");
+  const m = size - 1;
+  for (const sh of area.pattern) {
+    c2.beginPath();
+    const f = sh.pts;
+    for (let i = 0; i < f.length; i += 2) {
+      const x = Math.max(0, Math.min(m, f[i] * m));
+      const y = m - Math.max(0, Math.min(m, f[i + 1] * m));   // y 向上 -> 画布 y 向下
+      if (i === 0) c2.moveTo(x, y); else c2.lineTo(x, y);
+    }
+    if (sh.kind === "fill") {
+      c2.closePath(); c2.fillStyle = rgb(sh.color); c2.fill();
+    } else {
+      c2.strokeStyle = rgb(sh.color);
+      c2.lineWidth = Math.max(1, px(sh.width));
+      c2.lineJoin = c2.lineCap = "round";
+      c2.stroke();
+    }
+  }
+  tileCache.set(key, cnv);
+  return cnv;
+}
+
+function drawArea(a) {
+  const path = ringsPath(a.rings);
+  ctx.fillStyle = rgb(a.color);
+  ctx.fill(path);
+  if (a.pattern && a.pattern.length) {
+    ctx.save();
+    ctx.clip(path);
+    // 图案锚在页面原点：用 pattern 的变换原点（不随区移动）
+    const tile = patternTile(a);
+    const { x0, y0, h } = pageSize();
+    const [ox, oy] = P(x0, y0 + h);           // 页面左下角 = 绘制原点
+    const pat = ctx.createPattern(tile, "repeat");
+    ctx.translate(ox, oy);
+    ctx.fillStyle = pat;
+    const [rw, rh] = [pageSize().w, h].map(px);
+    ctx.fillRect(0, 0, rw, rh);
+    ctx.restore();
+  }
+}
+
+function drawLine(l) {
+  const pts = l.pts;
+  if (pts.length < 4) return;
+  ctx.beginPath();
+  for (let i = 0; i < pts.length; i += 2) {
+    const [x, y] = P(pts[i], pts[i + 1]);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = rgb(l.color);
+  ctx.lineWidth = Math.max(1, px(l.width));
+  ctx.lineCap = ctx.lineJoin = "round";
+  if (l.dash && l.dash.length) {
+    ctx.setLineDash(l.dash.flat().map(v => px(v * (l.unit || 1))));
+  } else {
+    ctx.setLineDash([]);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawPoint(p) {
+  if (!p.shapes || !p.shapes.length) return;
+  let lo = Infinity, hi = -Infinity;
+  for (const s of p.shapes) for (let i = 1; i < s.pts.length; i += 2) { lo = Math.min(lo, s.pts[i]); hi = Math.max(hi, s.pts[i]); }
+  const h = Math.max(1e-6, hi - lo);
+  const sc = px(p.size) / h;              // 符号单位 -> 像素
+  const [cx, cy] = P(p.x, p.y);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-(p.angle || 0) * Math.PI / 180);
+  for (const s of p.shapes) {
+    ctx.beginPath();
+    for (let i = 0; i < s.pts.length; i += 2) {
+      const x = s.pts[i] * sc, y = -s.pts[i + 1] * sc;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    if (s.type === 0 || s.type === 1 || s.type === 4 || s.type === 5) {
+      ctx.closePath(); ctx.fillStyle = rgb(p.color); ctx.fill();
+    }
+    if (s.type === 1 || s.type === 2 || s.type === 3 || s.type === 5 || s.type === 6) {
+      ctx.strokeStyle = rgb(p.color);
+      ctx.lineWidth = Math.max(1, px(s.width || 0.05));
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function drawText(t) {
+  const [x, y] = P(t.x, t.y);
+  const size = Math.max(4, px(t.h * 1.25));
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-(t.angle || 0) * Math.PI / 180);
+  const sx = t.h ? Math.max(0.2, (t.w || t.h) / t.h) : 1;
+  ctx.scale(sx, 1);
+  ctx.font = size + 'px "SimSun","Songti SC",serif';
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = rgb(t.color);
+  // 基线：实测 MAPGIS 以 y 为基线附近，这里按 1.15 倍字高下移近似
+  ctx.fillText(t.text, 0, 0);
+  ctx.restore();
+}
+
+function rgb(c) { return "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")"; }
+
+// ---------- 交互：拖动平移 / 滚轮与双指缩放
+let drag = null, pinch = null;
+cv.addEventListener("pointerdown", e => {
+  cv.setPointerCapture(e.pointerId);
+  drag = { x: e.clientX, y: e.clientY, tx: view.tx, ty: view.ty };
+});
+cv.addEventListener("pointermove", e => {
+  if (!drag) return;
+  view.tx = drag.tx + (e.clientX - drag.x);
+  view.ty = drag.ty + (e.clientY - drag.y);
+  draw();
+});
+cv.addEventListener("pointerup", () => { drag = null; });
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015));
+}, { passive: false });
+
+function zoomAt(cx, cy, f) {
+  const z2 = Math.min(80, Math.max(0.1, view.z * f));
+  const s = view.k, k = z2 / view.z;
+  view.tx = cx - (cx - view.tx) * k;
+  view.ty = cy - (cy - view.ty) * k;
+  view.z = z2;
+  draw();
+}
+// 双指
+const touches = new Map();
+cv.addEventListener("touchstart", e => {
+  for (const t of e.changedTouches) touches.set(t.identifier, { x: t.clientX, y: t.clientY });
+  if (touches.size === 2) {
+    const [a, b] = [...touches.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: view.z };
+  }
+}, { passive: true });
+cv.addEventListener("touchmove", e => {
+  if (touches.size === 2 && pinch) {
+    for (const t of e.changedTouches) touches.set(t.identifier, { x: t.clientX, y: t.clientY });
+    const [a, b] = [...touches.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    const f = (pinch.z * (d / pinch.d)) / view.z;
+    zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, f);
+  }
+}, { passive: true });
+cv.addEventListener("touchend", e => {
+  for (const t of e.changedTouches) touches.delete(t.identifier);
+  if (touches.size < 2) pinch = null;
+}, { passive: true });
+
+// ---------- 载入
+function apply(data) {
+  if (!data || data.format !== "mapgis-scene/v1") {
+    document.getElementById("info").textContent = "不是 mapgis-scene/v1 文件";
+    return;
+  }
+  scene = data;
+  tileCache.clear();
+  document.getElementById("info").textContent =
+    "区 " + data.areas.length + " · 线 " + data.lines.length +
+    " · 点 " + data.points.length + " · 注记 " + data.texts.length;
+  fit();
+}
+
+document.getElementById("file").addEventListener("change", e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const fr = new FileReader();
+  fr.onload = () => { try { apply(JSON.parse(fr.result)); } catch (err) { alert("JSON 解析失败：" + err); } };
+  fr.readAsText(f, "utf-8");
+});
+document.getElementById("fit").addEventListener("click", () => fit());
+
+// 拖入
+document.addEventListener("dragover", e => e.preventDefault());
+document.addEventListener("drop", e => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0];
+  if (f) { const fr = new FileReader(); fr.onload = () => apply(JSON.parse(fr.result)); fr.readAsText(f, "utf-8"); }
+});
+
+// ?scene=url 自动载入（本地/服务器预览用）
+const q = new URLSearchParams(location.search).get("scene");
+if (q) {
+  fetch(q).then(r => r.json()).then(apply).catch(err => {
+    document.getElementById("info").textContent = "载入失败：" + err;
+  });
+} else if (window.MAPGIS_SCENE) {
+  apply(window.MAPGIS_SCENE);
+}
+
+resize();
+window.addEventListener("beforeunload", () => {});
+</script>
+</html>

@@ -336,3 +336,66 @@ def load_scene(mpj_path, pcolor=None, color_profile=None):
                         cnfont=b[off + 49], enfont=b[off + 51], style=b[off + 53]))
     scene.color = colors_mod.summary(color_info)
     return scene
+
+# ---------------------------------------------------------------- 序列化（手机端/JS 共用）
+
+SCENE_FORMAT = "mapgis-scene/v1"
+
+
+def _r2(v, nd=3):
+    return round(float(v), nd)
+
+
+def _flat(pts):
+    out = []
+    for x, y in pts:
+        out.append(_r2(x))
+        out.append(_r2(y))
+    return out
+
+
+def _rgb_list(c):
+    return [int(c[0]), int(c[1]), int(c[2])]
+
+
+def scene_to_dict(scene):
+    """把 Scene 转成与语言无关的 JSON（手机端直接吃这份数据渲染）。"""
+    data = {
+        "format": SCENE_FORMAT,
+        "page": [_r2(v) for v in scene.page],
+        "color": getattr(scene, "color", None),
+        "areas": [],
+        "lines": [],
+        "points": [],
+        "texts": [],
+    }
+    for a in scene.areas:
+        item = {"rings": [_flat(r) for r in a.rings], "color": _rgb_list(a.color)}
+        if a.pattern:
+            item["spacing"] = _r2(a.spacing_mm)
+            item["pattern"] = [
+                {"kind": k, "pts": _flat(pts), "color": _rgb_list(c), "width": _r2(w)}
+                for k, pts, c, w in a.pattern
+            ]
+        data["areas"].append(item)
+    for ln in scene.lines:
+        item = {"pts": _flat(ln.pts), "color": _rgb_list(ln.color), "width": _r2(ln.width_mm)}
+        if ln.dash:
+            item["dash"] = [[_r2(a), _r2(b)] for a, b in ln.dash]
+            item["unit"] = _r2(ln.unit_mm)
+        data["lines"].append(item)
+    for pt in scene.points:
+        data["points"].append({
+            "x": _r2(pt.x), "y": _r2(pt.y), "color": _rgb_list(pt.color),
+            "size": _r2(pt.size_mm), "angle": _r2(pt.angle),
+            "shapes": [{"type": int(t), "pts": _flat(pts), "width": _r2(w)}
+                       for t, pts, w in pt.shapes],
+        })
+    for tx in scene.texts:
+        data["texts"].append({
+            "x": _r2(tx.x), "y": _r2(tx.y), "text": tx.text,
+            "h": _r2(tx.h_mm), "w": _r2(tx.w_mm), "gap": _r2(tx.gap_mm),
+            "angle": _r2(tx.angle), "color": _rgb_list(tx.color),
+            "cnfont": int(tx.cnfont), "enfont": int(tx.enfont),
+        })
+    return data
