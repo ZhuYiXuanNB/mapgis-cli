@@ -1,4 +1,4 @@
-r"""把 .WL 离线渲染成 PNG —— 不启动 MAPGIS。
+r"""把 .WL 离线渲染成 PNG —— 不启动 MAPGIS（包内实现，供 render.py 调用）。
 
 颜色走系统库 Pcolor.lib（CMYK），线型走 LINESTY.lib（虚线/点/横杠），
 线宽用记录里的毫米值，坐标是页面毫米、y 轴向上。
@@ -14,18 +14,8 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(ROOT / "src"))
-
-try:                                   # 公开仓库：实现都在包里
-    from mapgis_auto import slib                       # noqa: E402
-    from mapgis_auto import vector as mw               # noqa: E402
-except ImportError:                    # 私有仓库：兼容 skills 下的薄壳
-    sys.path.insert(0, str(ROOT / "skills" / "vector-io" / "scripts"))
-    sys.path.insert(0, str(ROOT / "skills" / "system-libs" / "scripts"))
-    import mapgis_wl as mw                             # noqa: E402
-    import slib                                        # noqa: E402
+from . import slib
+from . import vector as mw
 
 try:
     from PIL import Image, ImageDraw

@@ -9,9 +9,7 @@ from . import core, ledger
 
 def render_wl(wl_path, out, width=1800, margin=40, linetype=True, color_table=None,
               color=None, dry_run=False):
-    root = core.repo_root()
-    sys.path.insert(0, str(root / "scripts"))
-    import render_wl as rw          # scripts/render_wl.py
+    from . import wlrender as rw    # 包内实现，公开仓库不再依赖 scripts/
 
     out = Path(out)
     wl = Path(wl_path)
