@@ -114,7 +114,9 @@ def paint(scene, dpi=300, background="white"):
             continue
         w = max(1, int(round(ln.width_mm * k)))
         unit_px = ln.unit_mm * k
-        if ln.dash and _dashed(dr, pts, ln.dash, unit_px, ln.color, w, getattr(ln, "color2", None)):
+        # aux（@24）语义未定：实测 MAPGIS 在 aux≠0 时根本不画这条线，
+        # 我们仍按主色绘制（不丢数据），但不使用未证实的「第二颜色」。
+        if ln.dash and _dashed(dr, pts, ln.dash, unit_px, ln.color, w):
             continue
         dr.line(pts, fill=ln.color, width=w)
 

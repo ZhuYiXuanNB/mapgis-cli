@@ -418,7 +418,8 @@ def write_wt(path, points, fields=(), rows=(), template=None, symbol=48,
 # --------------------------------------------------------------- WL writer
 def write_wl(path, polylines, ltype=1, aux=0, color=1, width=0.1, layer=0,
              xcoef=1.0, ycoef=1.0, template=None, attr_fields=None, attr_rows=None,
-             ltypes=None, colors=None, widths=None, layers=None):
+             ltypes=None, colors=None, widths=None, layers=None,
+             auxs=None, color2s=None):
     """写出 MapGIS .WL 线文件（含 8 个索引段：线索引/坐标/属性/结点/55B/元数据/框表/标志）"""
     src = None
     if template:
@@ -470,12 +471,12 @@ def write_wl(path, polylines, ltype=1, aux=0, color=1, width=0.1, layer=0,
         struct.pack_into("<i", rec, 10, len(xy))
         struct.pack_into("<i", rec, 14, off)
         struct.pack_into("<h", rec, 22, ltype_i)
-        struct.pack_into("<h", rec, 24, aux)
+        struct.pack_into("<h", rec, 24, int(_per(i, auxs, aux)))
         struct.pack_into("<h", rec, 26, color_i)
         struct.pack_into("<f", rec, 30, width_i)
         struct.pack_into("<f", rec, 35, xcoef)
         struct.pack_into("<f", rec, 39, ycoef)
-        struct.pack_into("<h", rec, 43, color_i)
+        struct.pack_into("<h", rec, 43, int(_per(i, color2s, color_i)))
         rec[47] = layer_i
         lsec += rec
         csec += xy.astype("<f8").tobytes()
