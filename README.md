@@ -23,9 +23,9 @@
 
 <br />
 
-<img src="assets/showcase.png" alt="mapgis-cli 离线渲染效果（线稿）" width="78%" />
+<img src="assets/showcase.jpg" alt="mapgis-cli 离线渲染效果（线稿）" width="78%" />
 
-<sub>上图：由 CSV 折线生成的 .WL 经 mapgis-cli 离线渲染的结果 —— 全程没有启动 MAPGIS。</sub>
+<sub>上图：芙莉莲线稿（DXF → .WL → 渲染）—— 红色斜线是区的填充图案，细线是线型绘制，整张图由 mapgis-cli 离线渲染，全程没有启动 MAPGIS。</sub>
 
 </div>
 
