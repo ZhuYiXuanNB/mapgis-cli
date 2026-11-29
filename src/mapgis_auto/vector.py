@@ -28,6 +28,7 @@ write_wt_annot(path, items, template=...)     # 注记点（文字）
 read_wt_annot(path) -> [(x, y, text, h, w, gap, angle, color, layer)]
 """
 import struct, os, sys
+from pathlib import Path
 import numpy as np
 
 DATA_START = 657
@@ -67,6 +68,8 @@ def read_wl(path):
                            offset=cstart + coff).reshape(-1, 2).copy()
         out.append(dict(id=i, xy=xy,
                         ltype=struct.unpack_from("<h", b, off + 22)[0],
+                        aux=struct.unpack_from("<h", b, off + 24)[0],
+                        color2=struct.unpack_from("<h", b, off + 43)[0],
                         color=struct.unpack_from("<h", b, off + 26)[0],
                         layer=b[off + 47],
                         width=struct.unpack_from("<f", b, off + 30)[0],
@@ -106,6 +109,8 @@ def read_wp(path):
         kind, arcno = struct.unpack_from("<2i", b, tail) if tail + 8 <= len(b) else (0, 0)
         arcs.append(dict(id=i, xy=xy, kind=kind, arcno=arcno,
                          ltype=struct.unpack_from("<h", b, off + 22)[0],
+                        aux=struct.unpack_from("<h", b, off + 24)[0],
+                        color2=struct.unpack_from("<h", b, off + 43)[0],
                          color=struct.unpack_from("<h", b, off + 26)[0],
                          width=struct.unpack_from("<f", b, off + 30)[0]))
     topo = []
@@ -673,3 +678,65 @@ def read_wt(path):
         x, y = struct.unpack_from("<2d", b, off + 7)
         pts.append((x, y, b[off + 31], struct.unpack_from("<h", b, off + 33)[0]))
     return pts, b
+
+ATTR_SECTION = {".WP": 9, ".WL": 2, ".WT": 2}
+
+
+def read_attrs(path):
+    """读点/线/区文件的属性表 -> {"fields": [...], "rows": [[值...]], "section": n}
+
+    属性段位置：.WT/.WL = 第 2 段，.WP = 第 9 段；段内 322 字节前缀之后是字段表与记录。
+    字段 39 字节：name(20) + type(1) + pos(4,i32) + width(2,i16)
+    type: 0 字符串 / 1 字节 / 2 i16 / 3 i32 / 4 f32 / 5 f64
+    """
+    p = Path(path)
+    b = p.read_bytes()
+    idx, _ = _index(b)
+    sec = ATTR_SECTION.get(p.suffix.upper(), 2)
+    if sec >= len(idx) or idx[sec][0] <= 0:
+        return {"fields": [], "rows": [], "section": sec}
+    a = idx[sec][0]
+    try:
+        nf = struct.unpack_from("<h", b, a + 322)[0]
+        nr = struct.unpack_from("<i", b, a + 324)[0]
+        rl = struct.unpack_from("<h", b, a + 328)[0]
+    except struct.error:
+        return {"fields": [], "rows": [], "section": sec}
+    if not (0 <= nf <= 64 and 0 <= nr <= 2000000 and 4 <= rl <= 8192):
+        return {"fields": [], "rows": [], "section": sec}
+
+    fields = []
+    for k in range(nf):
+        o = a + 348 + 39 * k
+        name = b[o:o + 20].split(b"\x00")[0].decode("gbk", "ignore")
+        typ = b[o + 20]
+        pos = struct.unpack_from("<i", b, o + 21)[0]
+        width = struct.unpack_from("<h", b, o + 25)[0]
+        fields.append({"name": name, "type": typ, "pos": pos, "width": width})
+
+    base = a + 348 + 39 * nf
+    rows = []
+    for i in range(nr):
+        rec = b[base + i * rl: base + (i + 1) * rl]
+        if len(rec) < rl:
+            break
+        vals = []
+        for f in fields:
+            pos, w, typ = f["pos"], f["width"], f["type"]
+            if typ == 0:
+                vals.append(rec[pos:pos + w].split(b"\x00")[0].decode("gbk", "ignore"))
+            elif typ == 1:
+                vals.append(rec[pos])
+            elif typ == 2:
+                vals.append(struct.unpack_from("<h", rec, pos)[0])
+            elif typ == 3:
+                vals.append(struct.unpack_from("<i", rec, pos)[0])
+            elif typ == 4:
+                vals.append(round(struct.unpack_from("<f", rec, pos)[0], 4))
+            elif typ == 5:
+                vals.append(round(struct.unpack_from("<d", rec, pos)[0], 6))
+            else:
+                vals.append(rec[pos:pos + w].hex())
+        rows.append(vals)
+    return {"fields": [{"name": f["name"], "type": f["type"]} for f in fields],
+            "rows": rows, "section": sec}

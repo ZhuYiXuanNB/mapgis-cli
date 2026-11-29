@@ -17,3 +17,6 @@ __pycache__/
 *.pyc
 build/
 dist/
+android/build/
+work/android/
+android/debug.keystore

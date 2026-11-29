@@ -18,6 +18,7 @@ from . import colors as colors_mod
 from . import core, export as export_mod, ledger as ledger_mod, lib as lib_mod
 from . import model as model_mod
 from . import proj as proj_mod, raster as raster_mod, render as render_mod, write as write_mod
+from . import session as session_mod
 
 # 工具名 -> (group, cmd, 参数表)；参数表项 = (JSON 键, 命令行开关或 None=位置参数, 类型)
 TOOL_ARGS = {
@@ -44,8 +45,13 @@ TOOL_ARGS = {
     "module.launch": ("module", "launch", [("module", "--module", "str"), ("open", "--open", "str"),
                                            ("force", "--force", "switch")]),
     "module.screenshot": ("module", "screenshot", [("title", "--title", "str"), ("out", "--out", "str")]),
+    "attr.read": ("attr", "read", [("file", "--file", "str"), ("limit", "--limit", "int"),
+                                   ("where", "--where", "str")]),
     "scene.export": ("scene", "export", [("mpj", "--mpj", "str"), ("out", "--out", "str"),
-                                         ("pcolor", "--pcolor", "str")]),
+                                         ("pcolor", "--pcolor", "str"), ("layers", "--layers", "str"),
+                                         ("bbox", "--bbox", "str"), ("simplify", "--simplify", "float"),
+                                         ("v1", "--v1", "switch"), ("gzip", "--gzip", "switch"),
+                                         ("no_checksum", "--no-checksum", "switch")]),
     "wl.write": ("wl", "write", [("csv", "--csv", "str"), ("out", "--out", "str"),
                                  ("width", "--width", "float"), ("color", "--color", "int"),
                                  ("ltype", "--ltype", "int"), ("xcoef", "--xcoef", "float"),
@@ -140,9 +146,16 @@ def build_parser():
                     choices=["edit", "output", "dtm", "anly", "conv", "section", "att"])
     ml.add_argument("--open", default=None)
     ml.add_argument("--force", action="store_true")
+    ml.add_argument("--no-autostart", action="store_true", help="打开失败时不自动先启动再重试")
     ms = s_mod.add_parser("screenshot", help="按标题截图")
     ms.add_argument("--title", required=True)
     ms.add_argument("--out", required=True)
+
+    p_ses = sub.add_parser("session", help="GUI 会话锁")
+    s_ses = p_ses.add_subparsers(dest="cmd", required=True)
+    s_ses.add_parser("status", help="查看锁状态")
+    sp_rel = s_ses.add_parser("release", help="强制释放锁")
+    sp_rel.add_argument("--force", action="store_true", help="即使看起来在用也释放（默认也释放）")
 
     # 单入口调用（与将来的 MCP 工具同构）
     p_call = sub.add_parser("call", help="按 JSON 调用工具，例如 {\"tool\":\"lib.info\",\"arguments\":{...}}")
@@ -159,6 +172,13 @@ def build_parser():
     s_lnw.add_argument("--xcoef", type=float, default=1.0)
     s_lnw.add_argument("--dry-run", action="store_true")
 
+    p_attr = sub.add_parser("attr", help="属性表")
+    s_attr = p_attr.add_subparsers(dest="cmd", required=True)
+    ar = s_attr.add_parser("read", help="读点/线/区文件的属性表")
+    ar.add_argument("--file", required=True)
+    ar.add_argument("--limit", type=int, default=5)
+    ar.add_argument("--where", default=None, help='过滤条件，如 "面积>100"（支持 > >= < <= = !=，可逗号分隔多个）')
+
     p_scene = sub.add_parser("scene", help="导出与平台无关的绘制场景 JSON（手机端可直接渲染）")
     s_scene = p_scene.add_subparsers(dest="cmd", required=True)
     se = s_scene.add_parser("export", help=".MPJ -> mapgis-scene/v1 JSON")
@@ -167,6 +187,10 @@ def build_parser():
     se.add_argument("--pcolor", default=None)
     se.add_argument("--v1", action="store_true", help="导出 v1（对象数组，便于人读）")
     se.add_argument("--gzip", action="store_true", help="额外写 <out>.gz")
+    se.add_argument("--layers", default=None, help="只导出这些图层（逗号分隔的文件名）")
+    se.add_argument("--bbox", default=None, help="只导出与该范围相交的图元：x0,y0,x1,y1（毫米）")
+    se.add_argument("--simplify", type=float, default=0.0, help="折线/区环简化容差（毫米）")
+    se.add_argument("--no-checksum", action="store_true", help="不写 meta.sha256")
 
     p_col = sub.add_parser("color", help="颜色库解析（颜色号 -> RGB）")
     s_col = p_col.add_subparsers(dest="cmd", required=True)
@@ -214,6 +238,8 @@ def run_tool(args):
         return {"path": args.path, "lines": len(lines),
                 "ltypes": sorted({ln["ltype"] for ln in lines}),
                 "sample": [{"id": ln["id"], "ltype": ln["ltype"], "color": ln["color"],
+                            "aux": int(ln.get("aux") or 0),
+                            "color2": int(ln.get("color2") or 0),
                             "width": round(ln["width"], 4), "points": int(len(ln["xy"]))}
                            for ln in lines[:args.limit]]}
     if args.group == "wp" and args.cmd == "read":
@@ -249,16 +275,52 @@ def run_tool(args):
                                  getattr(args, "dry_run", False))
     if args.group == "export" and args.cmd == "jpeg":
         return export_mod.export_jpeg(args.mpj, args.dpi, args.cmyk)
+    if args.group == "session":
+        if args.cmd == "status":
+            st = session_mod.status()
+            return {"ok": True, **st}
+        session_mod.release()
+        return {"ok": True, "released": True}
+
     if args.group == "module" and args.cmd == "launch":
-        return export_mod.launch(args.module, args.open, args.force)
+        return export_mod.launch(args.module, args.open, args.force,
+                                 autostart=not getattr(args, "no_autostart", False))
     if args.group == "module" and args.cmd == "screenshot":
         return export_mod.screenshot(args.title, args.out)
+    if args.group == "attr" and args.cmd == "read":
+        mw = core.wl()
+        data = mw.read_attrs(args.file)
+        rows = data["rows"]
+        if args.where:
+            rows = _filter_rows(data["fields"], rows, args.where)
+        return {"ok": True, "file": args.file,
+                "fields": data["fields"],
+                "count": len(rows),
+                "rows": rows[: max(0, args.limit)]}
+
     if args.group == "scene" and args.cmd == "export":
         import json as _json
         from pathlib import Path as _P
         sc = model_mod.load_scene(args.mpj, pcolor=args.pcolor)
+        if args.layers or args.bbox or args.simplify:
+            layers = [s.strip() for s in str(args.layers).split(",") if s.strip()] if args.layers else None
+            bbox = None
+            if args.bbox:
+                vals = [float(v) for v in str(args.bbox).replace(" ", "").split(",")]
+                if len(vals) != 4:
+                    raise ValueError("--bbox 需要 4 个数：x0,y0,x1,y1")
+                bbox = vals
+            sc = model_mod.filter_scene(sc, layers=layers, bbox=bbox, simplify=args.simplify)
         data = model_mod.scene_to_dict(sc) if args.v1 else model_mod.scene_to_compact(sc)
         _P(args.out).parent.mkdir(parents=True, exist_ok=True)
+        body = _json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        meta = {"generator": "mapgis-cli", "counts": {
+            "areas": len(data["areas"]), "lines": len(data["lines"]),
+            "points": len(data["points"]), "texts": len(data["texts"])}}
+        if not args.no_checksum:
+            import hashlib as _hash
+            meta["sha256"] = _hash.sha256(body.encode("utf-8")).hexdigest()[:16]
+        data["meta"] = meta
         raw = _json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         _P(args.out).write_bytes(raw)
         out = {"ok": True, "out": args.out, "format": data["format"],
@@ -392,6 +454,10 @@ def main(argv=None):
             out = run_tool(args)
     except KeyboardInterrupt:
         return 130
+    except session_mod.Busy as exc:
+        emit({"ok": False, "error": "gui_busy", "message": str(exc),
+              "holder": getattr(exc, "info", {})}, as_json)
+        return 5
     except Exception as exc:  # noqa: BLE001
         emit({"ok": False, "error": type(exc).__name__, "message": str(exc)}, as_json)
         return 3
@@ -400,6 +466,52 @@ def main(argv=None):
     if isinstance(out, dict) and out.get("ok") is False:
         return 4
     return 0
+
+
+def _parse_value(v):
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+        return v[1:-1]
+    try:
+        return float(v) if "." in v or "e" in v.lower() else int(v)
+    except ValueError:
+        return v
+
+
+def _match(cond, fields, row):
+    import re as _re
+    m = _re.match(r"^\s*([^<>=!\s]+)\s*(>=|<=|!=|=|>|<)\s*(.+?)\s*$", cond)
+    if not m:
+        raise ValueError("where 条件无法解析：%s" % cond)
+    name, op, raw = m.group(1), m.group(2), m.group(3)
+    names = [f["name"] for f in fields]
+    if name not in names:
+        raise ValueError("字段不存在：%s（可用：%s）" % (name, ", ".join(names)))
+    got = row[names.index(name)]
+    want = _parse_value(raw)
+    try:
+        got_v = float(got)
+        want_v = float(want)
+        a, b = got_v, want_v
+    except (TypeError, ValueError):
+        a, b = str(got), str(want)
+    if op == ">":
+        return a > b
+    if op == ">=":
+        return a >= b
+    if op == "<":
+        return a < b
+    if op == "<=":
+        return a <= b
+    if op == "=":
+        return a == b
+    return a != b
+
+
+def _filter_rows(fields, rows, where):
+    conds = [c for c in str(where).split(",") if c.strip()]
+    out = [r for r in rows if all(_match(c, fields, r) for c in conds)]
+    return out
 
 
 if __name__ == "__main__":

@@ -30,7 +30,8 @@ class Scene:
         self.lines = []             # LineItem
         self.points = []            # PointItem（子图点）
         self.texts = []             # TextItem（注记点）
-        self.layers = []            # [{"name": "点.WT", "kind": "WT"}]
+        self.layers = []            # [{"name": "点.WT", "kind": "WT", "fields": [...]}]
+        self.attr_rows = []         # 每层的属性行（与 layers 对齐）
         self.skipped = []           # 找不到的图层路径
 
     def as_dict(self):
@@ -41,10 +42,10 @@ class Scene:
 
 class AreaItem:
     __slots__ = ("rings", "color", "pattern", "spacing_mm",
-                 "outline_color", "outline_width_mm", "layer")
+                 "outline_color", "outline_width_mm", "layer", "row")
 
     def __init__(self, rings, color, pattern=None, spacing_mm=10.0,
-                 outline_color=(0, 0, 0), outline_width_mm=0.1, layer=0):
+                 outline_color=(0, 0, 0), outline_width_mm=0.1, layer=0, row=-1):
         self.rings = rings
         self.color = color
         self.pattern = pattern          # [ (kind, pts[0..1], rgb, width_mm), ... ] 或 None
@@ -52,25 +53,32 @@ class AreaItem:
         self.outline_color = outline_color
         self.outline_width_mm = outline_width_mm
         self.layer = layer
+        self.row = row
 
 
 class LineItem:
-    __slots__ = ("pts", "color", "width_mm", "dash", "unit_mm", "layer")
+    __slots__ = ("pts", "color", "width_mm", "dash", "unit_mm", "layer", "row",
+                 "aux", "color2")
 
-    def __init__(self, pts, color, width_mm=0.1, dash=None, unit_mm=1.0, layer=0):
+    def __init__(self, pts, color, width_mm=0.1, dash=None, unit_mm=1.0, layer=0, row=-1,
+                 aux=0, color2=None):
         self.pts = pts
         self.color = color
         self.width_mm = width_mm
         self.dash = dash                # [ (on, off) in 单位 ], None = 实线
         self.unit_mm = unit_mm          # 1 个线型单位 = 多少毫米
         self.layer = layer
+        self.row = row
+        self.aux = aux                  # 辅助线型号（|0x20 = 用第二颜色）
+        self.color2 = color2            # 第二颜色 RGB，None 表示没有
 
 
 class TextItem:
     __slots__ = ("x", "y", "text", "h_mm", "w_mm", "gap_mm", "angle", "color",
-                 "cnfont", "enfont", "style", "layer")
+                 "cnfont", "enfont", "style", "layer", "row")
 
-    def __init__(self, x, y, text, h_mm, w_mm, gap_mm, angle, color, cnfont, enfont, style, layer=0):
+    def __init__(self, x, y, text, h_mm, w_mm, gap_mm, angle, color, cnfont, enfont, style,
+                 layer=0, row=-1):
         self.x = x
         self.y = y
         self.text = text
@@ -83,12 +91,13 @@ class TextItem:
         self.enfont = enfont
         self.style = style
         self.layer = layer
+        self.row = row
 
 
 class PointItem:
-    __slots__ = ("x", "y", "color", "size_mm", "shapes", "angle", "layer")
+    __slots__ = ("x", "y", "color", "size_mm", "shapes", "angle", "layer", "row")
 
-    def __init__(self, x, y, color, size_mm, shapes, angle=0.0, layer=0):
+    def __init__(self, x, y, color, size_mm, shapes, angle=0.0, layer=0, row=-1):
         self.x = x
         self.y = y
         self.color = color
@@ -261,7 +270,17 @@ def load_scene(mpj_path, pcolor=None, color_profile=None):
             continue
         ext = p.suffix.upper()
         lidx = len(scene.layers)
-        scene.layers.append({"name": p.name, "kind": ext[1:]})
+        try:
+            attrs = mw.read_attrs(str(p))
+        except Exception:
+            attrs = {"fields": [], "rows": []}
+        scene.layers.append({"name": p.name, "kind": ext[1:],
+                             "fields": [f["name"] for f in attrs["fields"]]})
+        scene.attr_rows.append(attrs["rows"])
+        nrows = len(attrs["rows"])
+
+        def row_of(i):
+            return i if 0 <= i < nrows else -1
         if ext == ".WP":
             wp = mw.read_wp(str(p))
             for area in wp["areas"]:
@@ -277,14 +296,15 @@ def load_scene(mpj_path, pcolor=None, color_profile=None):
                 scene.areas.append(AreaItem(
                     rings=_area_rings(wp, area["id"]),
                     color=_rgb(sl, table, area["color"]),
-                    pattern=pat, spacing_mm=spacing, layer=lidx))
+                    pattern=pat, spacing_mm=spacing, layer=lidx,
+                    row=row_of(area["id"] - 1)))
             for arc in wp["arcs"]:
                 scene.lines.append(LineItem(
                     pts=[(float(x), float(y)) for x, y in arc["xy"]],
                     color=_rgb(sl, table, arc.get("color") or 1),
                     width_mm=float(arc.get("width") or 0.1), layer=lidx))
         elif ext == ".WL":
-            for ln in mw.read_wl(str(p)):
+            for i, ln in enumerate(mw.read_wl(str(p))):
                 if linesty is False and lib_dir:
                     lp = lib_dir / "Linesty.lib"
                     linesty = sl.read_linesty(lp) if lp.exists() else None
@@ -296,7 +316,9 @@ def load_scene(mpj_path, pcolor=None, color_profile=None):
                     color=_rgb(sl, table, ln["color"]),
                     width_mm=float(ln.get("width") or 0.1),
                     dash=dash,
-                    unit_mm=float(ln.get("xcoef") or 1.0), layer=lidx))
+                    unit_mm=float(ln.get("xcoef") or 1.0), layer=lidx, row=row_of(i),
+                    aux=int(ln.get("aux") or 0),
+                    color2=(_rgb(sl, table, ln.get("color2") or 0) if (int(ln.get("aux") or 0) & 0x20) else None)))
         elif ext == ".WT":
             b = p.read_bytes()
             idx, _ds = mw._index(b)
@@ -322,7 +344,8 @@ def load_scene(mpj_path, pcolor=None, color_profile=None):
                         scene.points.append(PointItem(x=float(x), y=float(y),
                                                       color=_rgb(sl, table, color),
                                                       size_mm=float(size), shapes=shapes,
-                                                      angle=float(angle), layer=lidx))
+                                                      angle=float(angle), layer=lidx,
+                                                      row=row_of(i - 1)))
                 elif kind == 0 and pool_start is not None:   # 注记点（文字）
                     tlen = struct.unpack_from("<H", b, off + 1)[0]
                     toff = struct.unpack_from("<I", b, off + 3)[0]
@@ -340,7 +363,7 @@ def load_scene(mpj_path, pcolor=None, color_profile=None):
                         x=float(x), y=float(y), text=txt, h_mm=float(h_mm), w_mm=float(w_mm),
                         gap_mm=float(gap), angle=float(ang), color=_rgb(sl, table, color),
                         cnfont=b[off + 49], enfont=b[off + 51], style=b[off + 53],
-                        layer=lidx))
+                        layer=lidx, row=row_of(i - 1)))
     scene.color = colors_mod.summary(color_info)
     return scene
 
@@ -376,10 +399,12 @@ def scene_to_dict(scene):
         "points": [],
         "texts": [],
         "layers": list(getattr(scene, "layers", [])),
+        "attrRows": getattr(scene, "attr_rows", []),
+        "attrRows": getattr(scene, "attr_rows", []),
     }
     for a in scene.areas:
         item = {"rings": [_flat(r) for r in a.rings], "color": _rgb_list(a.color),
-                "layer": int(a.layer)}
+                "layer": int(a.layer), "row": int(a.row)}
         if a.pattern:
             item["spacing"] = _r2(a.spacing_mm)
             item["pattern"] = [
@@ -389,7 +414,7 @@ def scene_to_dict(scene):
         data["areas"].append(item)
     for ln in scene.lines:
         item = {"pts": _flat(ln.pts), "color": _rgb_list(ln.color), "width": _r2(ln.width_mm),
-                "layer": int(ln.layer)}
+                "layer": int(ln.layer), "row": int(ln.row)}
         if ln.dash:
             item["dash"] = [[_r2(a), _r2(b)] for a, b in ln.dash]
             item["unit"] = _r2(ln.unit_mm)
@@ -398,6 +423,7 @@ def scene_to_dict(scene):
         data["points"].append({
             "x": _r2(pt.x), "y": _r2(pt.y), "color": _rgb_list(pt.color),
             "size": _r2(pt.size_mm), "angle": _r2(pt.angle), "layer": int(pt.layer),
+            "row": int(pt.row),
             "shapes": [{"type": int(t), "pts": _flat(pts), "width": _r2(w)}
                        for t, pts, w in pt.shapes],
         })
@@ -407,6 +433,7 @@ def scene_to_dict(scene):
             "h": _r2(tx.h_mm), "w": _r2(tx.w_mm), "gap": _r2(tx.gap_mm),
             "angle": _r2(tx.angle), "color": _rgb_list(tx.color),
             "cnfont": int(tx.cnfont), "enfont": int(tx.enfont), "layer": int(tx.layer),
+            "row": int(tx.row),
         })
     return data
 
@@ -440,32 +467,144 @@ def scene_to_compact(scene):
         if a.pattern:
             pat = [[0 if k == "fill" else 1, flat(pts), rgb(c), q(w)]
                    for k, pts, c, w in a.pattern]
-        areas.append([ [flat(r) for r in a.rings], rgb(a.color), q(a.spacing_mm), pat, int(a.layer) ])
+        areas.append([ [flat(r) for r in a.rings], rgb(a.color), q(a.spacing_mm), pat,
+                       int(a.layer), int(a.row) ])
 
     lines = []
     for ln in scene.lines:
         dash = [[q(x), q(y)] for x, y in ln.dash] if ln.dash else None
         lines.append([flat(ln.pts), rgb(ln.color), q(ln.width_mm),
-                      dash, q(ln.unit_mm) if ln.dash else None, int(ln.layer)])
+                      dash, q(ln.unit_mm) if ln.dash else None, int(ln.layer), int(ln.row)])
 
     points = []
     for pt in scene.points:
         shapes = [[int(t), flat(pts), q(w)] for t, pts, w in pt.shapes]
         points.append([q(pt.x), q(pt.y), rgb(pt.color), q(pt.size_mm), q(pt.angle), shapes,
-                       int(pt.layer)])
+                       int(pt.layer), int(pt.row)])
 
     texts = []
     for tx in scene.texts:
         texts.append([q(tx.x), q(tx.y), tx.text, q(tx.h_mm), q(tx.w_mm), q(tx.gap_mm),
-                      q(tx.angle), rgb(tx.color), int(tx.cnfont), int(tx.enfont), int(tx.layer)])
+                      q(tx.angle), rgb(tx.color), int(tx.cnfont), int(tx.enfont),
+                      int(tx.layer), int(tx.row)])
 
     return {
         "format": "mapgis-scene/v2",
         "page": [q(v) for v in scene.page],
         "layers": list(getattr(scene, "layers", [])),
+        "attrRows": getattr(scene, "attr_rows", []),
         "color": getattr(scene, "color", None),
         "areas": areas,
         "lines": lines,
         "points": points,
         "texts": texts,
     }
+
+# ---------------------------------------------------------------- 场景裁剪 / 简化
+
+def _bbox_pts(pts):
+    xs = pts[0::2]
+    ys = pts[1::2]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _intersect(a, b):
+    return not (a[2] < b[0] or a[0] > b[2] or a[3] < b[1] or a[1] > b[3])
+
+
+def _rdp(pts, eps):
+    """Douglas-Peucker（pts 为 [(x,y),...]），eps 单位与坐标一致（毫米）。"""
+    if len(pts) < 3 or eps <= 0:
+        return pts
+    (x1, y1), (x2, y2) = pts[0], pts[-1]
+    dx, dy = x2 - x1, y2 - y1
+    norm = math.hypot(dx, dy) or 1e-12
+    dmax, idx = -1.0, 0
+    for i in range(1, len(pts) - 1):
+        x0, y0 = pts[i]
+        d = abs(dy * x0 - dx * y0 + x2 * y1 - y2 * x1) / norm
+        if d > dmax:
+            dmax, idx = d, i
+    if dmax > eps:
+        left = _rdp(pts[:idx + 1], eps)
+        right = _rdp(pts[idx:], eps)
+        return left[:-1] + right
+    return [pts[0], pts[-1]]
+
+
+def _simplify_pts(pts, eps):
+    if not pts or eps <= 0:
+        return pts
+    return _rdp(list(pts), eps)
+
+
+def filter_scene(scene, layers=None, bbox=None, simplify=0.0):
+    """按图层名 / 包围盒裁剪场景，并对折线、区环做 Douglas-Peucker 简化（毫米）。"""
+    keep = None
+    if layers:
+        names = {str(x).lower() for x in layers}
+        keep = set()
+        for i, l in enumerate(scene.layers):
+            nm = l["name"].lower()
+            if nm in names or any(nm == n or nm.endswith("/" + n) for n in names):
+                keep.add(i)
+    out = Scene(scene.page)
+    out.color = getattr(scene, "color", None)
+    out.layers = list(scene.layers)
+    out.attr_rows = list(scene.attr_rows)
+    out.skipped = list(scene.skipped)
+
+    def wanted(layer):
+        return keep is None or layer in keep
+
+    def hit(pts_flat):
+        if bbox is None:
+            return True
+        return _intersect(_bbox_pts(pts_flat), bbox)
+
+    for a in scene.areas:
+        if not wanted(a.layer):
+            continue
+        rings = []
+        for r in a.rings:
+            flat = [v for xy in r for v in (float(xy[0]), float(xy[1]))]
+            if not hit(flat):
+                continue
+            pts = _simplify_pts([(flat[i], flat[i + 1]) for i in range(0, len(flat) - 1, 2)], simplify)
+            if len(pts) >= 3:
+                rings.append(np_array(pts))
+        if rings:
+            a.rings = rings
+            out.areas.append(a)
+    for ln in scene.lines:
+        if not wanted(ln.layer):
+            continue
+        flat = [v for xy in ln.pts for v in (float(xy[0]), float(xy[1]))] if isinstance(ln.pts[0], (tuple, list)) else list(ln.pts)
+        if not hit(flat):
+            continue
+        pts = _simplify_pts([(flat[i], flat[i + 1]) for i in range(0, len(flat) - 1, 2)], simplify)
+        if len(pts) >= 2:
+            ln.pts = np_array(pts)
+            out.lines.append(ln)
+    rb = None
+    if bbox is not None:
+        rb = [bbox[0], bbox[1], bbox[2], bbox[3]]
+    for pt in scene.points:
+        if not wanted(pt.layer):
+            continue
+        if rb is not None and not (bbox[0] <= pt.x <= bbox[2] and bbox[1] <= pt.y <= bbox[3]):
+            continue
+        out.points.append(pt)
+    for tx in scene.texts:
+        if not wanted(tx.layer):
+            continue
+        if rb is not None and not (bbox[0] <= tx.x <= bbox[2] and bbox[1] <= tx.y <= bbox[3]):
+            continue
+        out.texts.append(tx)
+    return out
+
+
+def np_array(pts):
+    """把 [(x,y),...] 变成与解析结果一致的 2 列数组（不依赖 numpy 类型名）。"""
+    import numpy as _np
+    return _np.asarray(pts, dtype=float).reshape(-1, 2)

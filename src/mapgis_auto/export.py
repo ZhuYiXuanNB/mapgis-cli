@@ -3,13 +3,17 @@ r"""GUI 动作：导出 JPEG、启动/打开模块、截图（PowerShell 脚本�
 约定：脚本都支持 -JsonOnly 或输出人类可读行，这里统一转成 dict 返回。
 """
 import json
+import os
 import subprocess
+import time
 from pathlib import Path
 
-from . import core, ledger
+from . import core, ledger, session
 
 
 def _run_ps(script_name, args, timeout=900):
+    if os.name != "nt":
+        raise ValueError("GUI 动作需要 Windows + PowerShell；数据类命令（lib/scene/render/attr）在其它平台可用")
     ps = core.repo_root() / "scripts" / script_name
     if not ps.exists():
         raise ValueError("缺少脚本：%s" % ps)
@@ -68,8 +72,13 @@ if ($p) { Write-Output ("STARTED " + $p.Id + " " + $hit) } else { Write-Output (
     return state
 
 
-def export_jpeg(mpj, dpi=0, cmyk=False, timeout=900):
+def export_jpeg(mpj, dpi=0, cmyk=False, timeout=900, force_lock=False):
     """走输出子系统导出 JPEG（默认 300dpi，即不传 -Dpi）。"""
+    with session.guard("export:jpeg", force=force_lock):
+        return _export_jpeg(mpj, dpi, cmyk, timeout)
+
+
+def _export_jpeg(mpj, dpi=0, cmyk=False, timeout=900):
     dog = ensure_dogserver()
     args = ["-Mpj", mpj, "-JsonOnly"]
     if dpi:
@@ -95,7 +104,24 @@ def export_jpeg(mpj, dpi=0, cmyk=False, timeout=900):
     return data
 
 
-def launch(module, open_path=None, force=False):
+def launch(module, open_path=None, force=False, autostart=True):
+    """启动模块或打开文件。
+
+    编辑子系统未运行时直接 -Open 会失败（旧脚本行为），这里先启动、等窗口起来、再打开一次。
+    """
+    with session.guard("launch:%s" % module, force=force):
+        first = _launch_once(module, open_path, force)
+        if first["ok"] or not open_path or not autostart:
+            return first
+        _launch_once(module, None, force)
+        time.sleep(2.5)
+        retry = _launch_once(module, open_path, force)
+        retry["autostarted"] = True
+        retry["firstAttempt"] = first
+        return retry
+
+
+def _launch_once(module, open_path, force):
     args = ["-Module", module]
     if open_path:
         args += ["-Open", str(Path(open_path).resolve())]
@@ -116,7 +142,12 @@ def launch(module, open_path=None, force=False):
     return {"ok": ok, "pid": pid, "title": title, "exitCode": p.returncode}
 
 
-def screenshot(title_like, out):
+def screenshot(title_like, out, force_lock=False):
+    with session.guard("screenshot", force=force_lock):
+        return _screenshot(title_like, out)
+
+
+def _screenshot(title_like, out):
     p = _run_ps("screenshot.ps1", ["-TitleLike", title_like, "-Out", str(Path(out).resolve())],
                 timeout=120)
     text = (p.stdout or "") + (p.stderr or "")

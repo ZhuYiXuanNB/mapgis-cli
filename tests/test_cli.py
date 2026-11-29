@@ -176,6 +176,15 @@ def main():
               bool(data) and any(i["no"] == 6 for i in data["sanity"]["issues"]),
               data and data.get("sanity"))
 
+    # 属性表（.WP 由 wp write 生成，默认带 ID 字段）
+    wp_attr = out_dir / "w2.WP"
+    if wp_attr.exists():
+        data, p = jrun("attr", "read", "--file", str(wp_attr), "--limit", "3")
+        check("attr read 成功", bool(data) and data.get("count", 0) >= 1, data)
+        check("attr fields 是 ID", bool(data) and [f["name"] for f in data["fields"]] == ["ID"],
+              data and data.get("fields"))
+        check("attr 行数与区数一致", bool(data) and data.get("count") == 3, data and data.get("count"))
+
     # 场景 JSON（手机端/JS 渲染入口）
     sc_json = out_dir / "scene.json"
     data, p = jrun("scene", "export", "--mpj", str(mpj), "--out", str(sc_json))
@@ -186,6 +195,9 @@ def main():
         sc = _json.loads(sc_json.read_text(encoding="utf-8"))
         check("scene 区数一致", len(sc["areas"]) == data.get("areas"), sc.get("areas"))
         check("scene 页面是 4 个数", len(sc.get("page", [])) == 4, sc.get("page"))
+        check("scene 带 attrRows", isinstance(sc.get("attrRows"), list), type(sc.get("attrRows")))
+        check("scene 图层带字段名",
+              all(isinstance(l.get("fields"), list) for l in sc.get("layers", [])), sc.get("layers"))
 
     # 场景带图层信息（预览器的图层开关/拾取依赖它）
     lay = out_dir / "scene_layers.json"
@@ -198,6 +210,25 @@ def main():
         check("图元带 layer 下标",
               all(len(a) >= 5 for a in sc["areas"]) and all(len(l) >= 6 for l in sc["lines"]),
               (sc["areas"][:1], sc["lines"][:1]))
+
+    # 场景裁剪与简化 + meta 校验和
+    cut = out_dir / "scene_cut.json"
+    data, p = jrun("scene", "export", "--mpj", str(mpj), "--out", str(cut),
+                   "--bbox", "0,0,600,460", "--simplify", "0.3")
+    check("scene 裁剪成功", bool(data) and data.get("areas", 0) <= 3, data)
+    if cut.exists():
+        import json as _json
+        sc = _json.loads(cut.read_text(encoding="utf-8"))
+        check("scene 带 meta 校验和", bool(sc.get("meta", {}).get("sha256")), sc.get("meta"))
+
+    # 属性过滤
+    wp_attr2 = out_dir / "w2.WP"
+    if wp_attr2.exists():
+        data, p = jrun("attr", "read", "--file", str(wp_attr2), "--limit", "2")
+        all_count = data.get("count", 0)
+        data, p = jrun("attr", "read", "--file", str(wp_attr2), "--where", "ID>=1", "--limit", "2")
+        check("attr where 过滤生效", bool(data) and data.get("count", 0) < all_count,
+              (data.get("count"), all_count))
 
     # 场景 JSON v2 紧凑格式 + gzip
     v2 = out_dir / "scene2.json"
@@ -294,7 +325,7 @@ def main():
 
     # call：单入口调用
     data, p = jrun("call", "--list")
-    check("call --list 工具数 17", bool(data) and len(data.get("tools", [])) == 17,
+    check("call --list 工具数 18", bool(data) and len(data.get("tools", [])) == 18,
           data and len(data.get("tools", [])))
     if pcolor.exists():
         args_file = out_dir / "args.json"
@@ -305,6 +336,36 @@ def main():
         check("call 按文件调用 lib.info", bool(data) and data.get("kind") == "pcolor", data)
     data, p = jrun("call", "--json-args", "{}")
     check("call 空参数 -> 非零退出码", p.returncode != 0, p.returncode)
+
+    # GUI 会话锁
+    from mapgis_auto import session as session_mod
+    session_mod.release()
+    data, p = jrun("session", "status")
+    check("session status 初始未锁", bool(data) and data.get("locked") is False, data)
+    held = session_mod.acquire("test-holder")
+    try:
+        data, p = jrun("session", "status")
+        check("session status 显示已锁", bool(data) and data.get("locked") is True, data)
+        check("session 记录持有者", bool(data) and data.get("what") == "test-holder", data)
+        busy_raised = False
+        try:
+            session_mod.acquire("second")
+        except session_mod.Busy:
+            busy_raised = True
+        check("第二个会话被 Busy 拒绝", busy_raised)
+        data, p = jrun("session", "release")
+        check("session release 成功", bool(data) and data.get("ok") is True, data)
+    finally:
+        session_mod.release()
+    data, p = jrun("session", "status")
+    check("release 后未锁", bool(data) and data.get("locked") is False, data)
+
+    # 助手：辅助线型号 / 第二颜色字段（0x20 位才读颜色）
+    if sample_wl.exists():
+        data, p = jrun("wl", "read", str(sample_wl))
+        rows = (data or {}).get("sample") or []
+        check("wl read 带 aux 字段", bool(rows) and "aux" in rows[0], rows[:1])
+        check("wl read 带 color2 字段", bool(rows) and "color2" in rows[0], rows[:1])
 
     # 错误路径
     data, p = jrun("lib", "info", str(ROOT / "no_such_file.lib"))

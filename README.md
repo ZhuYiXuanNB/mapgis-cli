@@ -104,8 +104,11 @@ mapgis export jpeg --mpj 工程.mpj --cmyk
 
 - 图案的平铺尺度与原生有细微差异；
 - 注记的字体粗细、中文宽度系数尚未完全标定；
-- 线型的第二颜色（`ltype | 0x20`）未使用；
-- `mapgis export jpeg` 需要 Windows + 已授权的 MAPGIS 6.7（离线出图不需要）。
+- 第二颜色（`aux & 0x20`）已读取并用于虚线段交替着色，但还不是原生的双色线型复合；
+- `mapgis export jpeg` / `module *` 需要 Windows + PowerShell + 已授权的 MAPGIS 6.7（离线出图不需要）；
+- GUI 动作已单实例串行（`work/gui.lock`），并发调用快速失败并返回 `gui_busy`。
+
+<sub>English: [README.en.md](README.en.md) · [docs/cli.en.md](docs/cli.en.md)</sub>
 
 ## 📄 许可
 

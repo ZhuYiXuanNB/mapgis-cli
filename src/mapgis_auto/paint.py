@@ -8,12 +8,13 @@ import math
 MM_PER_INCH = 25.4
 
 
-def _dashed(dr, pts, seq, unit_px, color, width):
+def _dashed(dr, pts, seq, unit_px, color, width, color2=None):
     if not seq or unit_px <= 0:
         return False
     lengths = [max(1e-6, v * unit_px) for pair in seq for v in pair]
     drawing = seq[0][0] > 1e-9
     si, phase = 0, 0.0
+    dash_index = 0
     for i in range(len(pts) - 1):
         (x0, y0), (x1, y1) = pts[i], pts[i + 1]
         seg = math.hypot(x1 - x0, y1 - y0)
@@ -31,9 +32,13 @@ def _dashed(dr, pts, seq, unit_px, color, width):
                 continue
             step = min(remain, seg - pos)
             if drawing:
+                use = color
+                if color2 and (dash_index % 2):
+                    use = color2
                 dr.line([(x0 + ux * pos, y0 + uy * pos),
                          (x0 + ux * (pos + step), y0 + uy * (pos + step))],
-                        fill=color, width=width)
+                        fill=use, width=width)
+                dash_index += 1
             pos += step
             phase += step
     return True
@@ -104,7 +109,7 @@ def paint(scene, dpi=300, background="white"):
             continue
         w = max(1, int(round(ln.width_mm * k)))
         unit_px = ln.unit_mm * k
-        if ln.dash and _dashed(dr, pts, ln.dash, unit_px, ln.color, w):
+        if ln.dash and _dashed(dr, pts, ln.dash, unit_px, ln.color, w, getattr(ln, "color2", None)):
             continue
         dr.line(pts, fill=ln.color, width=w)
 
