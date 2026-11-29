@@ -228,8 +228,9 @@ def write_wp(path, polygons, colors=1, layers=1, template=None,
         struct.pack_into("<H", pre, 9, col_list[i] & 0xffff)
         # @13 = 图案号（0 纯色）；@15/@19 = f32 图案间距（实测 @15 生效）
         pre[13] = pat_list[i] & 0xff
-        struct.pack_into("<f", pre, 15, float(pattern_spacing))
-        struct.pack_into("<f", pre, 19, float(pattern_spacing))
+        sp_i = float(pattern_spacing[i]) if isinstance(pattern_spacing, (list, tuple))             else float(pattern_spacing)
+        struct.pack_into("<f", pre, 15, sp_i)
+        struct.pack_into("<f", pre, 19, sp_i)
         psec += pre
     psec[0] = 4                                   # 首条空区参数 kind=4（实测）
 

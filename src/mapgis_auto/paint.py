@@ -85,6 +85,8 @@ def paint(scene, dpi=300, background="white"):
                 continue
             dr.polygon(poly, fill=area.color)
             if area.pattern:
+                # 实测（300/150dpi，spacing 2..15mm）：图案单元边长 = spacing（不是 spacing/4；
+                # 看到的 1/4 间距是图案内部的横线间距）。对应 scale=(spacing/zoom)/10、zoom=1。
                 tile_px = max(4, int(round(area.spacing_mm * k)))
                 tile = _tile(area.pattern, tile_px, k)
                 xs = [q[0] for q in poly]
@@ -96,9 +98,12 @@ def paint(scene, dpi=300, background="white"):
                     ImageDraw.Draw(mask).polygon([(q[0] - bx0, q[1] - by0) for q in poly], fill=255)
                     under = Image.new("RGB", (bx1 - bx0, by1 - by0), area.color)
                     tw, th = tile.size
-                    # 相位锚在页面原点（MAPGIS 用扫描行 y % cells 取图案行）
-                    for gy in range(by0 - (by0 % th), by1, th):
-                        for gx in range(bx0 - (bx0 % tw), bx1, tw):
+                    # 相位锚在页面左下角 (x0, y0)：x 从 0 起，y 从图像底边起（图像 y 向下）
+                    gx0 = bx0 - (bx0 % tw)
+                    off_y = H % th                      # 底边对齐到网格线
+                    gy0 = off_y + th * ((by0 - off_y) // th)
+                    for gy in range(gy0, by1, th):
+                        for gx in range(gx0, bx1, tw):
                             under.paste(tile, (gx - bx0, gy - by0), tile)
                     img.paste(under, (bx0, by0), mask)
 

@@ -19,6 +19,7 @@
   <a href="#-what-it-does">What it does</a> ·
   <a href="#-how-it-works">How it works</a> ·
   <a href="#-known-limitations">Limitations</a> ·
+  <a href="docs/cli.en.md">Command reference</a>
 </p>
 
 <br />
@@ -104,4 +105,4 @@ MIT. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
 ---
 
-<sub>中文说明见 [README.md](README.md)。命令参考见 `mapgis --help` 与各子命令帮助（`mapgis <group> --help`）。</sub>
+<sub>中文说明见 [README.md](README.md)；命令参考见 [docs/cli.en.md](docs/cli.en.md)（中文：[docs/cli.md](docs/cli.md)）。</sub>

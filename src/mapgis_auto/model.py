@@ -186,7 +186,9 @@ def _pattern_shapes(sl, lib, no, table):
     """图案记录 -> [(kind, pts[0..1], rgb, width_mm)]。"""
     out = []
     try:
-        _r, shapes = sl.fillgrph_shapes(lib, no)
+        # 实测：.WP 的图案号是 1-based，取库记录要减 1（值 1 -> 记录 0 = 砖墙）。
+        idx = max(0, int(no) - 1)
+        _r, shapes = sl.fillgrph_shapes(lib, idx)
     except Exception:
         return out
     for t, pts, d in shapes:

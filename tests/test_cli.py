@@ -368,6 +368,25 @@ def main():
         check("wl read 带 aux 字段", bool(rows) and "aux" in rows[0], rows[:1])
         check("wl read 带 color2 字段", bool(rows) and "color2" in rows[0], rows[:1])
 
+    # 图案语义（需本机安装的 MAPGIS 系统库）：号码 1-based、间距读回
+    fillgrph_inst = Path(r"C:\mapgis67\Slib\Fillgrph.lib")
+    pcolor_inst = Path(r"C:\mapgis67\Slib\Pcolor.lib")
+    if fillgrph_inst.exists() and pcolor_inst.exists():
+        from mapgis_auto import model as _model, proj as _proj, vector as _vec
+        wp_sem = out_dir / "pat_semantics.WP"
+        mpj_sem = out_dir / "pat_semantics.MPJ"
+        tpl = ROOT / "work" / "cli" / "area.WP"
+        _vec.write_wp(str(wp_sem), [[(0, 0), (20, 0), (20, 20), (0, 20)]],
+                      colors=9, layers=2, patterns=[1], pattern_spacing=[10.0],
+                      template=str(tpl) if tpl.exists() else None)
+        _proj.make_mpj([str(wp_sem)], str(mpj_sem), out_dir=str(out_dir),
+                       page=[0, 0, 20, 20])
+        sc = _model.load_scene(str(mpj_sem), pcolor=str(pcolor_inst))
+        a0 = sc.areas[0]
+        check("图案间距读回 10mm", abs(a0.spacing_mm - 10.0) < 1e-6, a0.spacing_mm)
+        check("图案号 1 取库记录 0（12 条线）",
+              bool(a0.pattern) and len(a0.pattern) == 12, len(a0.pattern or []))
+
     # 错误路径
     data, p = jrun("lib", "info", str(ROOT / "no_such_file.lib"))
     check("不存在文件 -> 非零退出码", p.returncode != 0, p.returncode)
