@@ -180,8 +180,8 @@ def _draw_texts(img, scene, k, T):
     from PIL import Image, ImageDraw
     cache = {}
     for tx in scene.texts:
-        # 标定值：MAPGIS 字高比 PIL 同 em 字号大约 1.25 倍（色表.WT 300dpi 实测）
-        h_px = max(4, int(round(tx.h_mm * k * 1.25)))
+        # 实测（h=3/4/6 mm，300dpi）：字高字段就是 em（墨迹高 ≈ 0.93*字高），不需要放大系数。
+        h_px = max(4, int(round(tx.h_mm * k)))
         font = cache.get(h_px)
         if font is None:
             font = _font(h_px)
@@ -195,12 +195,36 @@ def _draw_texts(img, scene, k, T):
         tmp = Image.new("RGBA", (max(8, len(tx.text) * h_px * 2 + pad * 2), h_px * 3 + pad), (0, 0, 0, 0))
         d = ImageDraw.Draw(tmp)
         d.text((pad, pad), tx.text, font=font, fill=tx.color)
+        ink = tmp.getbbox()
+        if not ink:
+            continue
+        tmp = tmp.crop(ink)              # 紧贴墨迹，锚点按墨迹左上角算
         if abs(sx - 1.0) > 0.02:
             tmp = tmp.resize((max(1, int(tmp.size[0] * sx)), tmp.size[1]), Image.LANCZOS)
+
+        # 注记样式（@53）实测：0x01 左斜、0x02 右斜、0x04 纵向拉伸；其余位在输出里无可见变化
+        style = int(getattr(tx, "style", 0) or 0)
+        shear = 0.34 if (style & 0x01) else (-0.27 if (style & 0x02) else 0.0)
+        sy = 1.16 if (style & 0x04) else 1.0
+        y_shift = 0
+        if sy != 1.0:
+            w0, h0 = tmp.size
+            tmp = tmp.resize((w0, max(1, int(h0 * sy))), Image.LANCZOS)
+            y_shift = int((h0 * (sy - 1.0)) * 0.85)
+        x_shift = 0
+        if abs(shear) > 1e-3:
+            w1, h1 = tmp.size
+            extra = int(abs(shear) * h1) + 2
+            canvas = Image.new("RGBA", (w1 + extra, h1), (0, 0, 0, 0))
+            c_off = -abs(shear) * h1 if shear < 0 else 0.0
+            canvas.paste(tmp.transform((w1 + extra, h1), Image.AFFINE,
+                                       (1.0, -shear, c_off, 0.0, 1.0, 0.0), Image.BICUBIC), (0, 0))
+            bb2 = canvas.getbbox()
+            tmp = canvas.crop(bb2) if bb2 else canvas
         if tx.angle:
             tmp = tmp.rotate(-tx.angle, expand=True, resample=Image.BICUBIC)
         x, y = T(tx.x, tx.y)
-        # 锚点：按**原始字高**（mm→px）算基线偏移；字号放大系数只用于字形，不参与定位
-        h_orig = tx.h_mm * k
-        img.paste(tmp, (int(x) - pad,
-                        int(y) - int(h_orig * 1.6) - pad // 2 - int(h_orig * 0.125)), tmp)
+        # 锚点 = 墨迹左上角 + (0.175h, 0.97h)（h=3/4/6 mm 实测，横向偏移完全吻合）
+        h_mm = tx.h_mm or 1.0
+        img.paste(tmp, (int(round(x + 0.175 * h_mm * k)) - x_shift,
+                        int(round(y - 0.97 * h_mm * k)) + y_shift), tmp)
