@@ -155,7 +155,7 @@ def main():
     if mpj is None:
         mpj = out_dir / "t.mpj"
         jrun("proj", "make", "--layers", str(wl_out), "--out", str(mpj),
-             "--dir", str(out_dir), "--page", "0,0,20,30")
+             "--dir", str(out_dir))
 
     # 颜色库解析（含用户改过系统库的场景）
     pcol = ROOT / "work" / "slib" / "Slib" / "Pcolor.lib"

@@ -241,8 +241,11 @@ def run_tool(args):
                                     linetype=not args.no_linetype, color_table=args.color_table,
                                     color=args.color, dry_run=args.dry_run)
     if args.group == "proj" and args.cmd == "make":
+        page = None
+        if args.page:
+            page = [float(v) for v in str(args.page).replace(" ", "").split(",")]
         return proj_mod.make_mpj(args.layers, args.out, args.dir, args.template,
-                                 args.fallback, args.page, args.margin,
+                                 args.fallback, page, args.margin,
                                  getattr(args, "dry_run", False))
     if args.group == "export" and args.cmd == "jpeg":
         return export_mod.export_jpeg(args.mpj, args.dpi, args.cmyk)
