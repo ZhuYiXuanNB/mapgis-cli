@@ -8,7 +8,7 @@
   <a href="README.md"><img src="https://img.shields.io/badge/Language-%E4%B8%AD%E6%96%87-16a34a?style=flat-square" alt="中文"></a>
   <a href="README.en.md"><img src="https://img.shields.io/badge/Language-English-0f172a?style=flat-square" alt="English"></a>
   <a href="https://github.com/ZhuYiXuanNB/mapgis-cli/releases"><img src="https://img.shields.io/badge/Release-v0.1.0-2563eb?style=flat-square" alt="Release"></a>
-  <a href="tests/test_cli.py"><img src="https://img.shields.io/badge/Tests-61%20Passed-10b981?style=flat-square" alt="Tests"></a>
+  <a href="tests/test_cli.py"><img src="https://img.shields.io/badge/Tests-19%20Passed-10b981?style=flat-square" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square" alt="License"></a>
   <a href="https://www.python.org"><img src="https://img.shields.io/badge/Python-3.9%2B-3776ab?style=flat-square" alt="Python"></a>
   <img src="https://img.shields.io/badge/Platform-Windows-7c3aed?style=flat-square" alt="Windows">
