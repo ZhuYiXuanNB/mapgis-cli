@@ -399,3 +399,61 @@ def scene_to_dict(scene):
             "cnfont": int(tx.cnfont), "enfont": int(tx.enfont),
         })
     return data
+
+def scene_to_compact(scene):
+    """紧凑版场景（mapgis-scene/v2）：用数组代替对象，坐标保留 2 位小数。
+
+    结构：
+        page     [x0,y0,x1,y1]
+        areas    [[rings, [r,g,b], spacing, pattern]]   rings=[[x,y,...],...]
+        lines    [[pts, [r,g,b], width, dash, unit]]    dash=[[on,off],...] 或 null
+        points   [[x, y, [r,g,b], size, angle, shapes]] shapes=[[type, pts, width],...]
+        texts    [[x, y, text, h, w, gap, angle, [r,g,b], cnfont, enfont]]
+        pattern  [[kind, pts, [r,g,b], width]]          kind: 0=fill 1=stroke
+    """
+    def q(v):
+        return round(float(v), 2)
+
+    def flat(pts):
+        out = []
+        for x, y in pts:
+            out.append(q(x))
+            out.append(q(y))
+        return out
+
+    def rgb(c):
+        return [int(c[0]), int(c[1]), int(c[2])]
+
+    areas = []
+    for a in scene.areas:
+        pat = None
+        if a.pattern:
+            pat = [[0 if k == "fill" else 1, flat(pts), rgb(c), q(w)]
+                   for k, pts, c, w in a.pattern]
+        areas.append([ [flat(r) for r in a.rings], rgb(a.color), q(a.spacing_mm), pat ])
+
+    lines = []
+    for ln in scene.lines:
+        dash = [[q(x), q(y)] for x, y in ln.dash] if ln.dash else None
+        lines.append([flat(ln.pts), rgb(ln.color), q(ln.width_mm),
+                      dash, q(ln.unit_mm) if ln.dash else None])
+
+    points = []
+    for pt in scene.points:
+        shapes = [[int(t), flat(pts), q(w)] for t, pts, w in pt.shapes]
+        points.append([q(pt.x), q(pt.y), rgb(pt.color), q(pt.size_mm), q(pt.angle), shapes])
+
+    texts = []
+    for tx in scene.texts:
+        texts.append([q(tx.x), q(tx.y), tx.text, q(tx.h_mm), q(tx.w_mm), q(tx.gap_mm),
+                      q(tx.angle), rgb(tx.color), int(tx.cnfont), int(tx.enfont)])
+
+    return {
+        "format": "mapgis-scene/v2",
+        "page": [q(v) for v in scene.page],
+        "color": getattr(scene, "color", None),
+        "areas": areas,
+        "lines": lines,
+        "points": points,
+        "texts": texts,
+    }

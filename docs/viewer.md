@@ -42,3 +42,25 @@ python -m http.server 8766
 | 注记 | fillText，字号 = 字高 × 1.25，按字宽/字高横向拉伸，可旋转 |
 
 这也是将来 Dart/WASM 版的参照实现：只要 paint 层能画这几类图元，就能复刻 MAPGIS 预览。
+
+
+## 体积：v2 紧凑格式 + gzip
+
+大工程（几万注记/几十万点）用 JSON 会很大，所以导出默认是 **v2 紧凑格式**：用数组代替对象、
+坐标保留 2 位小数，并可选 gzip：
+
+~~~powershell
+mapgis scene export --mpj 工程.mpj --out 工程.json --gzip   # 默认 v2 + 额外写 工程.json.gz
+mapgis scene export --mpj 工程.mpj --out 工程.json --v1     # 兼容/人读用
+~~~
+
+实测（本机样本）：
+
+| 工程 | v1 | v2 | v2 + gzip |
+|---|---:|---:|---:|
+| pat.mpj（3 区） | 4,422 B | 3,456 B | **690 B** |
+| art2.mpj（399 条折线） | 60,964 B | 49,962 B | **12,613 B** |
+| ct.mpj（7,745 条注记） | 865,962 B | 378,027 B | **26,344 B** |
+
+预览器同时支持 v1 / v2 / gzip（自动识别文件头 1f 8b，用浏览器内置 DecompressionStream 解压），
+所以手机上打开 26 KB 就能看 7,745 条注记的图。

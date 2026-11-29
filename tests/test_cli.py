@@ -172,13 +172,26 @@ def main():
     # 场景 JSON（手机端/JS 渲染入口）
     sc_json = out_dir / "scene.json"
     data, p = jrun("scene", "export", "--mpj", str(mpj), "--out", str(sc_json))
-    check("scene export 成功", bool(data) and data.get("format") == "mapgis-scene/v1", data)
+    check("scene export 成功", bool(data) and str(data.get("format", "")).startswith("mapgis-scene/"), data)
     check("scene 文件存在", sc_json.exists() and sc_json.stat().st_size > 200)
     if sc_json.exists():
         import json as _json
         sc = _json.loads(sc_json.read_text(encoding="utf-8"))
         check("scene 区数一致", len(sc["areas"]) == data.get("areas"), sc.get("areas"))
         check("scene 页面是 4 个数", len(sc.get("page", [])) == 4, sc.get("page"))
+
+    # 场景 JSON v2 紧凑格式 + gzip
+    v2 = out_dir / "scene2.json"
+    data, p = jrun("scene", "export", "--mpj", str(mpj), "--out", str(v2), "--gzip")
+    check("scene v2 格式", bool(data) and data.get("format") == "mapgis-scene/v2", data)
+    gz = out_dir / "scene2.json.gz"
+    check("gzip 已生成", gz.exists(), gz.stat().st_size if gz.exists() else 0)
+    if gz.exists():
+        check("gzip 明显更小", gz.stat().st_size < v2.stat().st_size, (gz.stat().st_size, v2.stat().st_size))
+    v1 = out_dir / "scene1.json"
+    data, p = jrun("scene", "export", "--mpj", str(mpj), "--out", str(v1), "--v1")
+    check("scene v1 兼容仍可用", bool(data) and data.get("format") == "mapgis-scene/v1", data)
+    check("v2 比 v1 小", v2.stat().st_size < v1.stat().st_size, (v2.stat().st_size, v1.stat().st_size))
 
     # 文字点（注记）
     ct = ROOT / "work" / "colorout" / "色表.WT"

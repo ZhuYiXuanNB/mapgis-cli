@@ -165,6 +165,8 @@ def build_parser():
     se.add_argument("--mpj", required=True)
     se.add_argument("--out", required=True)
     se.add_argument("--pcolor", default=None)
+    se.add_argument("--v1", action="store_true", help="导出 v1（对象数组，便于人读）")
+    se.add_argument("--gzip", action="store_true", help="额外写 <out>.gz")
 
     p_col = sub.add_parser("color", help="颜色库解析（颜色号 -> RGB）")
     s_col = p_col.add_subparsers(dest="cmd", required=True)
@@ -252,14 +254,22 @@ def run_tool(args):
         import json as _json
         from pathlib import Path as _P
         sc = model_mod.load_scene(args.mpj, pcolor=args.pcolor)
-        data = model_mod.scene_to_dict(sc)
+        data = model_mod.scene_to_dict(sc) if args.v1 else model_mod.scene_to_compact(sc)
         _P(args.out).parent.mkdir(parents=True, exist_ok=True)
-        _P(args.out).write_text(_json.dumps(data, ensure_ascii=False, separators=(",", ":")),
-                                encoding="utf-8")
-        return {"ok": True, "out": args.out, "format": data["format"],
-                "page": data["page"], "areas": len(data["areas"]),
-                "lines": len(data["lines"]), "points": len(data["points"]),
-                "texts": len(data["texts"]), "bytes": _P(args.out).stat().st_size}
+        raw = _json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        _P(args.out).write_bytes(raw)
+        out = {"ok": True, "out": args.out, "format": data["format"],
+               "page": data["page"], "areas": len(data["areas"]),
+               "lines": len(data["lines"]), "points": len(data["points"]),
+               "texts": len(data["texts"]), "bytes": len(raw)}
+        if args.gzip:
+            import gzip as _gz
+            gz_path = _P(str(args.out) + ".gz")
+            with _gz.open(str(gz_path), "wb", compresslevel=9) as fh:
+                fh.write(raw)
+            out["gzip"] = str(gz_path)
+            out["gzipBytes"] = gz_path.stat().st_size
+        return out
 
     if args.group == "wl" and args.cmd == "write":
         return write_mod.write_wl_csv(args.csv, args.out, width=args.width,

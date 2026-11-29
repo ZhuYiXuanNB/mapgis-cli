@@ -253,10 +253,39 @@ cv.addEventListener("touchend", e => {
   if (touches.size < 2) pinch = null;
 }, { passive: true });
 
-// ---------- 载入
+// ---------- 载入：v1（对象）/ v2（数组）/ gzip
+function normalize(d) {
+  if (!d || !d.format) return null;
+  if (d.format === "mapgis-scene/v1") return d;
+  if (d.format !== "mapgis-scene/v2") return null;
+  const areas = (d.areas || []).map(a => {
+    const o = { rings: a[0], color: a[1] };
+    if (a[3]) {
+      o.spacing = a[2];
+      o.pattern = a[3].map(s => ({ kind: s[0] === 0 ? "fill" : "stroke", pts: s[1], color: s[2], width: s[3] }));
+    }
+    return o;
+  });
+  const lines = (d.lines || []).map(l => {
+    const o = { pts: l[0], color: l[1], width: l[2] };
+    if (l[3]) { o.dash = l[3]; o.unit = l[4]; }
+    return o;
+  });
+  const points = (d.points || []).map(p => ({
+    x: p[0], y: p[1], color: p[2], size: p[3], angle: p[4],
+    shapes: (p[5] || []).map(s => ({ type: s[0], pts: s[1], width: s[2] })),
+  }));
+  const texts = (d.texts || []).map(t => ({
+    x: t[0], y: t[1], text: t[2], h: t[3], w: t[4], gap: t[5], angle: t[6],
+    color: t[7], cnfont: t[8], enfont: t[9],
+  }));
+  return { format: "mapgis-scene/v2", page: d.page, color: d.color, areas, lines, points, texts };
+}
+
 function apply(data) {
-  if (!data || data.format !== "mapgis-scene/v1") {
-    document.getElementById("info").textContent = "不是 mapgis-scene/v1 文件";
+  data = normalize(data);
+  if (!data) {
+    document.getElementById("info").textContent = "不是 mapgis-scene/v1 或 v2 文件";
     return;
   }
   scene = data;
@@ -267,28 +296,46 @@ function apply(data) {
   fit();
 }
 
-document.getElementById("file").addEventListener("change", e => {
+async function decodeBytes(buf) {
+  let bytes = new Uint8Array(buf);
+  if (bytes.length > 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {     // gzip
+    if (typeof DecompressionStream === "undefined") throw new Error("浏览器不支持 gzip 解压");
+    const ds = new DecompressionStream("gzip");
+    const out = await new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer();
+    bytes = new Uint8Array(out);
+  }
+  return JSON.parse(new TextDecoder("utf-8").decode(bytes));
+}
+
+document.getElementById("file").addEventListener("change", async e => {
   const f = e.target.files[0];
   if (!f) return;
-  const fr = new FileReader();
-  fr.onload = () => { try { apply(JSON.parse(fr.result)); } catch (err) { alert("JSON 解析失败：" + err); } };
-  fr.readAsText(f, "utf-8");
+  try {
+    apply(await decodeBytes(await f.arrayBuffer()));
+  } catch (err) {
+    alert("载入失败：" + err.message);
+  }
 });
 document.getElementById("fit").addEventListener("click", () => fit());
 
 // 拖入
 document.addEventListener("dragover", e => e.preventDefault());
-document.addEventListener("drop", e => {
+document.addEventListener("drop", async e => {
   e.preventDefault();
   const f = e.dataTransfer.files[0];
-  if (f) { const fr = new FileReader(); fr.onload = () => apply(JSON.parse(fr.result)); fr.readAsText(f, "utf-8"); }
+  if (!f) return;
+  try {
+    apply(await decodeBytes(await f.arrayBuffer()));
+  } catch (err) {
+    alert("载入失败：" + err.message);
+  }
 });
 
 // ?scene=url 自动载入（本地/服务器预览用）
 const q = new URLSearchParams(location.search).get("scene");
 if (q) {
-  fetch(q).then(r => r.json()).then(apply).catch(err => {
-    document.getElementById("info").textContent = "载入失败：" + err;
+  fetch(q).then(r => r.arrayBuffer()).then(decodeBytes).then(apply).catch(err => {
+    document.getElementById("info").textContent = "载入失败：" + err.message;
   });
 } else if (window.MAPGIS_SCENE) {
   apply(window.MAPGIS_SCENE);

@@ -212,7 +212,7 @@ MIT
 ## 浏览器 / 手机预览器
 
 ~~~powershell
-mapgis scene export --mpj 工程.mpj --out 工程.json
+mapgis scene export --mpj 工程.mpj --out 工程.json --gzip
 python -m http.server 8766
 # 打开 http://127.0.0.1:8766/viewer/index.html?scene=工程.json
 ~~~
