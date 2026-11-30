@@ -10,6 +10,8 @@ import math
 import struct
 from pathlib import Path
 
+import numpy as np
+
 from . import colors as colors_mod
 from . import core
 
@@ -238,12 +240,12 @@ def _area_rings(wp, area_id, tol=1e-6):
             changed = False
             for j, p in enumerate(pieces):
                 if math.hypot(*(cur[-1] - p[0])) < tol:
-                    cur = cur + p[1:]
+                    cur = np.concatenate((cur, p[1:]))
                     pieces.pop(j)
                     changed = True
                     break
                 if math.hypot(*(cur[-1] - p[-1])) < tol:
-                    cur = cur + p[::-1][1:]
+                    cur = np.concatenate((cur, p[::-1][1:]))
                     pieces.pop(j)
                     changed = True
                     break

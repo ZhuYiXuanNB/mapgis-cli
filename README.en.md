@@ -39,7 +39,7 @@ So this tool does exactly one thing:
 
 > **Take the files out of MAPGIS, compute and render them outside, and still deliver a project MAPGIS can reopen and edit.**
 
-- 🔌 **Zero-dependency rendering** — no MAPGIS, no dongle, no GDAL/PROJ, just Python;
+- 🔌 **Offline rendering** runs on Python, NumPy, and Pillow. Installation pulls in the Python dependencies;
 - 🎯 **Style fidelity** — colour numbers, line styles, patterns and labels are resolved from the system libraries, not approximated away;
 - 🔁 **Two-way** — reads .MPJ/.WT/.WL/.WP and writes files MAPGIS opens.
 
@@ -97,6 +97,7 @@ Everything prints JSON with `--json` (or `MAPGIS_JSON=1`), so it is friendly to 
 - Pattern tiling scale is close to, but not exactly, the native output;
 - Label font weight and the CJK width factor are not fully calibrated;
 - `mapgis export jpeg` and `module *` need Windows, PowerShell and a licensed MAPGIS 6.7 (offline rendering does not);
+- Native export writes the JPEG next to the project and rejects an existing JPEG with the same name;
 - Only one MAPGIS instance can be driven at a time — enforced by a lock file now, so a second call fails fast with `gui_busy` instead of fighting for focus.
 
 ## 📄 License

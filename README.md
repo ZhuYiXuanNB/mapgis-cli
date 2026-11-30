@@ -38,7 +38,7 @@ MAPGIS 6.7 老、慢、易崩，但它的**地质图风格**和**交付格式**�
 
 > **把 MAPGIS 的文件解出来，在外面算、在外面渲染，同时还能交付 MAPGIS 能继续编辑的工程。**
 
-- 🔌 **零依赖出图**：不装 MAPGIS、不要加密狗、不碰 GDAL/PROJ，只要有 Python；
+- 🔌 **离线出图**：使用 Python、NumPy 和 Pillow。安装时会自动安装 Python 依赖；
 - 🎯 **风格保真**：颜色号、线型、图案、注记都按系统库语义解析，不是"近似插值"；
 - 🔁 **双向兼容**：读得进 .MPJ/.WT/.WL/.WP，也写得出能被 MAPGIS 打开的文件。
 
@@ -106,6 +106,7 @@ mapgis export jpeg --mpj 工程.mpj --cmyk
 - 注记字号/锚点已按字高 2–6 mm 标定，中文宋体、ASCII 衬线体（对应 cnfont/enfont）分别渲染；剩余是笔画粗细与字形细节差异；
 - 第二颜色（`aux & 0x20`）已读取并用于虚线段交替着色，但还不是原生的双色线型复合；
 - `mapgis export jpeg` / `module *` 需要 Windows + PowerShell + 已授权的 MAPGIS 6.7（离线出图不需要）；
+- 原生导出将 JPEG 写到工程所在目录。已有同名 JPEG 时会报错，避免覆盖；
 - GUI 动作已单实例串行（`work/gui.lock`），并发调用快速失败并返回 `gui_busy`。
 
 <sub>English: [README.en.md](README.en.md) · [docs/cli.en.md](docs/cli.en.md)</sub>

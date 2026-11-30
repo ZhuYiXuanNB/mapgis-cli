@@ -9,7 +9,7 @@ description = "MAPGIS 6.7 automation: system libraries, vector files, offline re
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-dependencies = ["pillow>=9.0"]
+dependencies = ["numpy>=1.21", "pillow>=9.0"]
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.0"]

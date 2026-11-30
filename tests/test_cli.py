@@ -387,6 +387,24 @@ def main():
         check("图案号 1 取库记录 0（12 条线）",
               bool(a0.pattern) and len(a0.pattern) == 12, len(a0.pattern or []))
 
+    # 区边界由多条弧段构成时，按顺序拼接坐标。
+    import numpy as np
+    from mapgis_auto import model
+
+    pieces = [
+        [(0, 0), (1, 0), (2, 0)],
+        [(2, 0), (2, 1), (2, 2), (1, 2)],
+        [(0, 0), (0, 2), (1, 2)],
+    ]
+    wp = {
+        "arcs": [{"id": i, "xy": np.array(xy)} for i, xy in enumerate(pieces, 1)],
+        "topo": [{"left": 1} for _ in pieces],
+    }
+    rings = model._area_rings(wp, 1)
+    expected = [(0, 0), (1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (0, 0)]
+    check("区边界按顺序拼接正向和反向弧段",
+          len(rings) == 1 and np.array_equal(rings[0], expected), rings)
+
     # 错误路径
     data, p = jrun("lib", "info", str(ROOT / "no_such_file.lib"))
     check("不存在文件 -> 非零退出码", p.returncode != 0, p.returncode)
