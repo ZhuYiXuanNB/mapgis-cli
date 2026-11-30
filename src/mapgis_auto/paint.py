@@ -232,21 +232,25 @@ def _draw_texts(img, scene, k, T):
         if abs(sx - 1.0) > 0.02:
             tmp = tmp.resize((max(1, int(tmp.size[0] * sx)), tmp.size[1]), Image.LANCZOS)
 
-        # 注记样式（@53）实测量级：0x01 左斜 +0.23、0x02 右斜 -0.38、0x04 斜 +0.335 且纵向 ×1.16
+        # 注记样式（@53）实测：
+        #   0x01 左斜 / 0x02 右斜 → 水平剪切（竖线倾斜，横线不动）
+        #   0x04 → **纵向剪切**（横线倾斜、竖线仍竖直，字高按 0.2*字宽 增大），不是横向斜切
         style = int(getattr(tx, "style", 0) or 0)
-        shear, sy = 0.0, 1.0
+        shear, v_shear = 0.0, 0.0
         if style & 0x01:
             shear = 0.23
         elif style & 0x02:
             shear = -0.38
         if style & 0x04:
-            shear += 0.335
-            sy = 1.16
-        w_keep = None
-        if sy != 1.0:
-            w0, h0 = tmp.size
-            w_keep = w0
-            tmp = tmp.resize((w0, max(1, int(h0 * sy))), Image.LANCZOS)
+            v_shear = 0.20
+        if abs(v_shear) > 1e-3:
+            w1, h1 = tmp.size
+            extra = int(abs(v_shear) * w1) + 2
+            canvas = Image.new("RGBA", (w1, h1 + extra), (0, 0, 0, 0))
+            canvas.paste(tmp.transform((w1, h1 + extra), Image.AFFINE,
+                                       (1.0, 0.0, 0.0, -v_shear, 1.0, 0.0), Image.BICUBIC), (0, 0))
+            bb0 = canvas.getbbox()
+            tmp = canvas.crop(bb0) if bb0 else canvas
         if abs(shear) > 1e-3:
             w1, h1 = tmp.size
             extra = int(abs(shear) * h1) + 2
@@ -256,8 +260,6 @@ def _draw_texts(img, scene, k, T):
                                        (1.0, -shear, c_off, 0.0, 1.0, 0.0), Image.BICUBIC), (0, 0))
             bb = canvas.getbbox()
             tmp = canvas.crop(bb) if bb else canvas
-            if w_keep:                      # 实测：0x04 的字宽不变（剪切后要压回原宽）
-                tmp = tmp.resize((max(1, w_keep), tmp.size[1]), Image.LANCZOS)
         if tx.angle:
             tmp = tmp.rotate(-tx.angle, expand=True, resample=Image.BICUBIC)
         x, y = T(tx.x, tx.y)
