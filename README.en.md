@@ -8,7 +8,7 @@
   <a href="README.md"><img src="https://img.shields.io/badge/Language-%E4%B8%AD%E6%96%87-16a34a?style=flat-square" alt="中文"></a>
   <a href="README.en.md"><img src="https://img.shields.io/badge/Language-English-0f172a?style=flat-square" alt="English"></a>
   <a href="https://github.com/ZhuYiXuanNB/mapgis-cli/releases"><img src="https://img.shields.io/badge/Release-v0.1.0-2563eb?style=flat-square" alt="Release"></a>
-  <a href="tests/test_cli.py"><img src="https://img.shields.io/badge/Tests-77%20Passed-10b981?style=flat-square" alt="Tests"></a>
+  <a href="tests/test_cli.py"><img src="https://img.shields.io/badge/Tests-CLI%20selftest-10b981?style=flat-square" alt="CLI self-test"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square" alt="License"></a>
   <a href="https://www.python.org"><img src="https://img.shields.io/badge/Python-3.9%2B-3776ab?style=flat-square" alt="Python"></a>
   <img src="https://img.shields.io/badge/Platform-Windows-7c3aed?style=flat-square" alt="Windows">
@@ -51,7 +51,9 @@ cd mapgis-cli
 powershell -ExecutionPolicy Bypass -File install.ps1
 ~~~
 
-The installer puts the `mapgis` and `mapgis-render` commands on PATH, writes a user-level `MAPGIS_AUTO_HOME`, and runs a self-test (19 checks on a fresh machine, more when the local MAPGIS sample libraries are present).
+The installer puts `mapgis` and `mapgis-render` on PATH, sets the user-level `MAPGIS_AUTO_HOME`, and runs the self-test. Run `mapgis selftest` to repeat it. The number of checks depends on the sample files and MAPGIS libraries available locally.
+
+On a Windows machine with MAPGIS 6.7, [revision 9178c27](https://github.com/ZhuYiXuanNB/mapgis-cli/commit/9178c27) passed 45 checks, including a regression test for joining forward and reversed arcs into a polygon boundary. A separate tungsten mapping project verified offline PNG, JPEG and scene JSON export, opening and capturing the native project window, and native JPEG export in 300 DPI RGB and 120 DPI CMYK.
 
 ~~~powershell
 # 1) System libraries
