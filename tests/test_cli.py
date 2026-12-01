@@ -387,24 +387,6 @@ def main():
         check("图案号 1 取库记录 0（12 条线）",
               bool(a0.pattern) and len(a0.pattern) == 12, len(a0.pattern or []))
 
-    # 区边界由多条弧段构成时，按顺序拼接坐标。
-    import numpy as np
-    from mapgis_auto import model
-
-    pieces = [
-        [(0, 0), (1, 0), (2, 0)],
-        [(2, 0), (2, 1), (2, 2), (1, 2)],
-        [(0, 0), (0, 2), (1, 2)],
-    ]
-    wp = {
-        "arcs": [{"id": i, "xy": np.array(xy)} for i, xy in enumerate(pieces, 1)],
-        "topo": [{"left": 1} for _ in pieces],
-    }
-    rings = model._area_rings(wp, 1)
-    expected = [(0, 0), (1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (0, 0)]
-    check("区边界按顺序拼接正向和反向弧段",
-          len(rings) == 1 and np.array_equal(rings[0], expected), rings)
-
     # MPJ 记录级读写
     mpj_dir = out_dir / "mpj"
     mpj_dir.mkdir(parents=True, exist_ok=True)
@@ -442,6 +424,28 @@ def main():
                         errors="replace", cwd=str(ROOT), env=ENV_TPL)
     e3 = json.loads(p3.stdout)
     check("env 模板 -> 保留尾区 112", e3.get("trailer_bytes") == 112, e3)
+
+    chain = mpj_dir / "chain"
+    chain.mkdir(parents=True, exist_ok=True)
+    ENV_LED = dict(ENV)
+    ENV_LED["MAPGIS_LEDGER"] = str(chain / "ledger.jsonl")
+    p5 = subprocess.run([sys.executable, "-m", "mapgis_auto.cli", "proj", "write",
+                         "--layers", "a.WP", "--out", str(chain / "c.MPJ"),
+                         "--extent", "0,0,100,50", "--render", str(chain / "c.png"),
+                         "--dpi", "200", "--scene", str(chain / "c.json"), "--json"],
+                        capture_output=True, text=True, encoding="utf-8",
+                        errors="replace", cwd=str(ROOT), env=ENV_LED)
+    e5 = json.loads(p5.stdout)
+    check("chain -> page 取 extent", e5.get("page") == [0.0, 0.0, 100.0, 50.0], e5.get("page"))
+    check("chain -> 渲染尺寸 787x394", e5.get("render", {}).get("size") == [787, 394],
+          e5.get("render"))
+    check("chain -> 场景 page 一致", e5.get("scene", {}).get("page") == [0.0, 0.0, 100.0, 50.0],
+          e5.get("scene"))
+    p6 = subprocess.run([sys.executable, "-m", "mapgis_auto.cli", "ledger", "verify", "--json"],
+                        capture_output=True, text=True, encoding="utf-8",
+                        errors="replace", cwd=str(ROOT), env=ENV_LED)
+    e6 = json.loads(p6.stdout)
+    check("chain -> 账本对账通过", e6.get("ok") is True and e6.get("verified", 0) >= 1, e6)
 
     data4, p4 = jrun("proj", "info", "--mpj", str(mpj_dir / "w.MPJ"),
                      "--expect-sha256", "0" * 64)

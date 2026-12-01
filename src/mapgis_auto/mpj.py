@@ -99,10 +99,11 @@ def read_project(path):
             "raw": raw,
         })
     return {"header": data[:HEADER_LEN], "layers": layers, "trailer": data[end:],
-            "count": count, "extent": struct.unpack_from("<4d", data[:HEADER_LEN], 14)}
+            "count": count, "extent": struct.unpack_from("<4d", data[:HEADER_LEN], 14),
+            "page": struct.unpack_from("<4d", data[:HEADER_LEN], PAGE_OFF)}
 
 
-def write_project(path, layers, extent=None, scale=None, template=None):
+def write_project(path, layers, extent=None, scale=None, template=None, page=None):
     """写 .MPJ。layers 为文件名或 {file, visible|state, extent, raw} 字典，按绘制顺序自底向上。"""
     template = _resolve_template(template)
     if template:
@@ -127,6 +128,17 @@ def write_project(path, layers, extent=None, scale=None, template=None):
     box = _extent(extent) if extent is not None else None
     if box is not None:
         struct.pack_into("<4d", header, 14, *box)
+    # 出图窗口：显式 page > 显示范围 > 模板原页面 > A4 横向。渲染器按页面矩形裁切并平移。
+    if page is not None:
+        window = _extent(page)
+    elif box is not None:
+        window = box
+    elif template is None:
+        window = DEFAULT_PAGE
+    else:
+        window = None                     # 保留模板页面，保证逐字节往返
+    if window is not None:
+        struct.pack_into("<4d", header, PAGE_OFF, *window)
     if scale is not None:
         value = float(scale)
         if not math.isfinite(value) or value <= 0:

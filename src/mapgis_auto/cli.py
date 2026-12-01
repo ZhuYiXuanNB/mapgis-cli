@@ -44,8 +44,11 @@ TOOL_ARGS = {
     "proj.info": ("proj", "info", [("mpj", "--mpj", "str"),
                                    ("expect_sha256", "--expect-sha256", "str")]),
     "proj.write": ("proj", "write", [("layers", "--layers", "list"), ("out", "--out", "str"),
-                                     ("extent", "--extent", "str"), ("scale", "--scale", "float"),
+                                     ("extent", "--extent", "str"), ("page", "--page", "str"),
+                                     ("scale", "--scale", "float"),
                                      ("template", "--template", "str"),
+                                     ("render", "--render", "str"), ("dpi", "--dpi", "int"),
+                                     ("scene", "--scene", "str"),
                                      ("dry_run", "--dry-run", "switch")]),
     "export.jpeg": ("export", "jpeg", [("mpj", "--mpj", "str"), ("dpi", "--dpi", "int"),
                                        ("cmyk", "--cmyk", "switch")]),
@@ -137,6 +140,11 @@ def build_parser():
     pw.add_argument("--layers", nargs="+", required=True, help="按绘制顺序自底向上，WP/WL/WT")
     pw.add_argument("--out", required=True)
     pw.add_argument("--extent", default=None, help="xmin,ymin,xmax,ymax（mm）")
+    pw.add_argument("--page", default=None,
+                    help="出图窗口 xmin,ymin,xmax,ymax；缺省取 extent")
+    pw.add_argument("--render", default=None, help="写完立刻离线渲染到 PNG/JPEG")
+    pw.add_argument("--dpi", type=int, default=300)
+    pw.add_argument("--scene", default=None, help="写完立刻导出场景 JSON（v2）")
     pw.add_argument("--scale", type=float, default=None)
     pw.add_argument("--template", default=None,
                     help="已保存工程；缺省读 MAPGIS_MPJ_TEMPLATE，再缺省用合成模板")
@@ -297,30 +305,55 @@ def run_tool(args):
             if len(parts) != 4:
                 raise ValueError("--extent 需要 4 个数：xmin,ymin,xmax,ymax")
             extent = parts
+        page = None
+        if args.page:
+            parts = [float(v) for v in str(args.page).replace(";", ",").split(",")]
+            if len(parts) != 4:
+                raise ValueError("--page 需要 4 个数：xmin,ymin,xmax,ymax")
+            page = parts
+        from pathlib import Path as _LayerPath
+        # 记录里只存相对名：接受完整路径，但只取文件名，图层必须与工程同目录。
+        names = [_LayerPath(v).name for v in args.layers]
         if args.dry_run:
-            names = [mpj_mod.layer_name(v) for v in args.layers]
             return {"ok": True, "dryRun": True, "out": args.out, "layers": names,
-                    "count": len(names), "extent": extent,
+                    "count": len(names), "extent": extent, "page": page or extent,
+                    "render": args.render, "scene": args.scene,
                     "template": args.template or os.environ.get("MAPGIS_MPJ_TEMPLATE")}
-        result = mpj_mod.write_project(args.out, args.layers, extent=extent,
+        result = mpj_mod.write_project(args.out, names, extent=extent, page=page,
                                        scale=args.scale, template=args.template)
         from pathlib import Path as _Path
         target = _Path(args.out)
         missing = [layer["file"] for layer in result["layers"]
                    if not (target.parent / layer["file"]).is_file()]
-        files = []
-        try:
-            files.append(ledger_mod.describe_file(target))
-        except Exception:
-            files = []
-        ledger_mod.record("proj.write", "applied", {"out": args.out, "layers": args.layers},
+        files = [ledger_mod.describe_file(target)]
+        rendered = None
+        if args.render:
+            rendered = raster_mod.render_mpj(str(target), args.render, dpi=args.dpi)
+            files.append(ledger_mod.describe_file(args.render))
+        scene_out = None
+        if args.scene:
+            from pathlib import Path as _ScenePath
+            scene_obj = model_mod.load_scene(str(target))
+            path = _ScenePath(args.scene)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(model_mod.scene_to_compact(scene_obj),
+                                       ensure_ascii=False, separators=(",", ":")),
+                            encoding="utf-8")
+            scene_out = {"out": str(path), "bytes": path.stat().st_size,
+                         "page": list(scene_obj.page)}
+            files.append(ledger_mod.describe_file(args.scene))
+        ledger_mod.record("proj.write", "applied",
+                          {"out": args.out, "layers": args.layers,
+                           "render": args.render, "scene": args.scene},
                           [], files)
         return {"ok": True, "out": str(target.resolve()), "count": result["count"],
-                "extent": list(result["extent"]), "trailer_bytes": len(result["trailer"]),
+                "extent": list(result["extent"]), "page": list(result["page"]),
+                "trailer_bytes": len(result["trailer"]),
                 "layers": [layer["file"] for layer in result["layers"]],
                 "missing_files": missing,
                 "template": args.template or os.environ.get("MAPGIS_MPJ_TEMPLATE"),
-                "sha256": mpj_mod.project_summary(args.out)["sha256"]}
+                "sha256": mpj_mod.project_summary(args.out)["sha256"],
+                "render": rendered, "scene": scene_out}
 
     if args.group == "proj" and args.cmd == "make":
         page = None
