@@ -326,7 +326,7 @@ def main():
 
     # call：单入口调用
     data, p = jrun("call", "--list")
-    check("call --list 工具数 18", bool(data) and len(data.get("tools", [])) == 18,
+    check("call --list 工具数 20", bool(data) and len(data.get("tools", [])) == 20,
           data and len(data.get("tools", [])))
     if pcolor.exists():
         args_file = out_dir / "args.json"
@@ -404,6 +404,48 @@ def main():
     expected = [(0, 0), (1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (0, 0)]
     check("区边界按顺序拼接正向和反向弧段",
           len(rings) == 1 and np.array_equal(rings[0], expected), rings)
+
+    # MPJ 记录级读写
+    mpj_dir = out_dir / "mpj"
+    mpj_dir.mkdir(parents=True, exist_ok=True)
+    data, p = jrun("proj", "write", "--layers", "a.WP", "b.WL", "c.WT",
+                   "--out", str(mpj_dir / "w.MPJ"), "--extent", "0,0,100,50")
+    check("proj write -> ok", data.get("ok") is True, data)
+    check("proj write -> 3 层", data.get("count") == 3, data)
+    check("proj write -> 尾区 0", data.get("trailer_bytes") == 0, data)
+    data2, p2 = jrun("proj", "info", "--mpj", str(mpj_dir / "w.MPJ"))
+    check("proj info -> 3 层", data2.get("count") == 3, data2)
+    check("proj info -> 类码 2/0/1",
+          [layer["kind"] for layer in data2.get("layers", [])] == [2, 0, 1], data2)
+    check("proj info -> 显示状态 2",
+          all(layer["state"] == 2 for layer in data2.get("layers", [])), data2)
+    check("proj info -> sha256 64 位", len(data2.get("sha256", "")) == 64, data2)
+
+    from mapgis_auto import mpj as _mpj
+    tpl = mpj_dir / "w_trail.MPJ"
+    tpl.write_bytes((mpj_dir / "w.MPJ").read_bytes() + b"TRAILER" * 16)
+    proj = _mpj.read_project(tpl)
+    rt = mpj_dir / "w_rt.MPJ"
+    _mpj.write_project(rt, proj["layers"], template=tpl)
+    check("MPJ 往返逐字节一致", rt.read_bytes() == tpl.read_bytes(), rt.stat().st_size)
+    rt2 = mpj_dir / "w_no_tpl.MPJ"
+    _mpj.write_project(rt2, proj["layers"])
+    check("不带模板 -> 尾区丢失",
+          len(_mpj.read_project(rt2)["trailer"]) == 0, rt2.stat().st_size)
+
+    ENV_TPL = dict(ENV)
+    ENV_TPL["MAPGIS_MPJ_TEMPLATE"] = str(tpl)
+    p3 = subprocess.run([sys.executable, "-m", "mapgis_auto.cli", "proj", "write",
+                         "--layers", "a.WP", "b.WL", "c.WT",
+                         "--out", str(mpj_dir / "w_env.MPJ"), "--json"],
+                        capture_output=True, text=True, encoding="utf-8",
+                        errors="replace", cwd=str(ROOT), env=ENV_TPL)
+    e3 = json.loads(p3.stdout)
+    check("env 模板 -> 保留尾区 112", e3.get("trailer_bytes") == 112, e3)
+
+    data4, p4 = jrun("proj", "info", "--mpj", str(mpj_dir / "w.MPJ"),
+                     "--expect-sha256", "0" * 64)
+    check("sha256 不符 -> 非零退出", p4.returncode != 0, p4.returncode)
 
     # 错误路径
     data, p = jrun("lib", "info", str(ROOT / "no_such_file.lib"))

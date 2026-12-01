@@ -82,6 +82,7 @@ Everything prints JSON with `--json` (or `MAPGIS_JSON=1`), so it is friendly to 
 | System libraries | `lib info`, `lib colors`, `color scan/check/path` | Pcolor (colour numbers → CMYK/RGB), Subgraph, Linesty, Fillgrph |
 | Point/line/area | `wl read/write`, `wp read/write`, `attr read` | Binary readers/writers plus an attribute-table reader |
 | Projects | `proj make` | .MPJ assembly, page rectangle, layer records |
+| Projects (records) | `proj info/write` | Record-level MPJ read/write; synthetic template, byte-lossless round trip with --template |
 | Rendering | `render mpj`, `wl render`, `mapgis-render` | PIL-based rasteriser: areas + patterns, line styles, symbols, labels |
 | Scenes | `scene export` | Platform-neutral JSON (v1/v2, gzip, bbox, simplify) for web/mobile viewers |
 | MAPGIS driving | `module launch/screenshot`, `export jpeg` | Windows + PowerShell + licensed MAPGIS 6.7; serialised by a session lock |

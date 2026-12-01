@@ -17,6 +17,7 @@ import sys
 from . import colors as colors_mod
 from . import core, export as export_mod, ledger as ledger_mod, lib as lib_mod
 from . import model as model_mod
+from . import mpj as mpj_mod
 from . import proj as proj_mod, raster as raster_mod, render as render_mod, write as write_mod
 from . import session as session_mod
 
@@ -40,6 +41,12 @@ TOOL_ARGS = {
                                    ("dir", "--dir", "str"), ("page", "--page", "str"),
                                    ("margin", "--margin", "float"), ("template", "--template", "str"),
                                    ("fallback", "--fallback", "str"), ("dry_run", "--dry-run", "switch")]),
+    "proj.info": ("proj", "info", [("mpj", "--mpj", "str"),
+                                   ("expect_sha256", "--expect-sha256", "str")]),
+    "proj.write": ("proj", "write", [("layers", "--layers", "list"), ("out", "--out", "str"),
+                                     ("extent", "--extent", "str"), ("scale", "--scale", "float"),
+                                     ("template", "--template", "str"),
+                                     ("dry_run", "--dry-run", "switch")]),
     "export.jpeg": ("export", "jpeg", [("mpj", "--mpj", "str"), ("dpi", "--dpi", "int"),
                                        ("cmyk", "--cmyk", "switch")]),
     "module.launch": ("module", "launch", [("module", "--module", "str"), ("open", "--open", "str"),
@@ -122,6 +129,19 @@ def build_parser():
 
     p_proj = sub.add_parser("proj", help="工程文件")
     s_proj = p_proj.add_subparsers(dest="cmd", required=True)
+    pi = s_proj.add_parser("info", help="读取 .MPJ：层序/类型/状态/显示框/尾区/sha256")
+    pi.add_argument("--mpj", required=True)
+    pi.add_argument("--expect-sha256", default=None, help="哈希不符则拒绝")
+
+    pw = s_proj.add_parser("write", help="记录级写 .MPJ（纯 Python，可原样重写）")
+    pw.add_argument("--layers", nargs="+", required=True, help="按绘制顺序自底向上，WP/WL/WT")
+    pw.add_argument("--out", required=True)
+    pw.add_argument("--extent", default=None, help="xmin,ymin,xmax,ymax（mm）")
+    pw.add_argument("--scale", type=float, default=None)
+    pw.add_argument("--template", default=None,
+                    help="已保存工程；缺省读 MAPGIS_MPJ_TEMPLATE，再缺省用合成模板")
+    pw.add_argument("--dry-run", action="store_true")
+
     pm = s_proj.add_parser("make", help="生成 .MPJ")
     pm.add_argument("--layers", nargs="+", required=True)
     pm.add_argument("--out", required=True)
@@ -266,6 +286,42 @@ def run_tool(args):
         return render_mod.render_wl(args.path, args.out, width=args.width, margin=args.margin,
                                     linetype=not args.no_linetype, color_table=args.color_table,
                                     color=args.color, dry_run=args.dry_run)
+    if args.group == "proj" and args.cmd == "info":
+        data = mpj_mod.project_summary(args.mpj, args.expect_sha256)
+        return {"ok": True, **data}
+
+    if args.group == "proj" and args.cmd == "write":
+        extent = None
+        if args.extent:
+            parts = [float(v) for v in str(args.extent).replace(";", ",").split(",")]
+            if len(parts) != 4:
+                raise ValueError("--extent 需要 4 个数：xmin,ymin,xmax,ymax")
+            extent = parts
+        if args.dry_run:
+            names = [mpj_mod.layer_name(v) for v in args.layers]
+            return {"ok": True, "dryRun": True, "out": args.out, "layers": names,
+                    "count": len(names), "extent": extent,
+                    "template": args.template or os.environ.get("MAPGIS_MPJ_TEMPLATE")}
+        result = mpj_mod.write_project(args.out, args.layers, extent=extent,
+                                       scale=args.scale, template=args.template)
+        from pathlib import Path as _Path
+        target = _Path(args.out)
+        missing = [layer["file"] for layer in result["layers"]
+                   if not (target.parent / layer["file"]).is_file()]
+        files = []
+        try:
+            files.append(ledger_mod.describe_file(target))
+        except Exception:
+            files = []
+        ledger_mod.record("proj.write", "applied", {"out": args.out, "layers": args.layers},
+                          [], files)
+        return {"ok": True, "out": str(target.resolve()), "count": result["count"],
+                "extent": list(result["extent"]), "trailer_bytes": len(result["trailer"]),
+                "layers": [layer["file"] for layer in result["layers"]],
+                "missing_files": missing,
+                "template": args.template or os.environ.get("MAPGIS_MPJ_TEMPLATE"),
+                "sha256": mpj_mod.project_summary(args.out)["sha256"]}
+
     if args.group == "proj" and args.cmd == "make":
         page = None
         if args.page:

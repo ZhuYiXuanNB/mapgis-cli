@@ -96,6 +96,7 @@ mapgis export jpeg --mpj 工程.mpj --cmyk
 | 读点线面（含图案填充、文字注记） | `mapgis wl read` / `wp read` | ❌ |
 | 写点线面 | `mapgis wl write` / `wp write` | ❌ |
 | 生成工程 .MPJ | `mapgis proj make` | ❌ |
+| 读写工程记录 | `mapgis proj info` / `mapgis proj write` | ❌ |
 | **离线出图** → PNG/JPEG | `mapgis render mpj` / `mapgis-render` | ❌ |
 | 原生出图（RGB / CMYK） | `mapgis export jpeg` | ✅ |
 | 写操作对账 | `mapgis ledger verify` | ❌ |
